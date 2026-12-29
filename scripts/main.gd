@@ -120,7 +120,7 @@ func hiring(fresh := false) -> void:
 			v.add_theme_constant_override("separation", 1)
 			h.add_child(v)
 			v.add_child(UI.line(c.name, 25, UI.class_color(c.cls).lightened(0.25), "title"))
-			v.add_child(UI.line("%s %s, %d HP" % [Data.RACES[c.race].name, Data.CLASSES[c.cls].name, c.hp], 16))
+			v.add_child(UI.line("%s %s, %d HP, Speed %d" % [Data.RACES[c.race].name, Data.CLASSES[c.cls].name, c.hp, Run.speed_of(c)], 16))
 			var t := UI.label(Data.RACES[c.race].text, 15, UI.DIM)
 			t.custom_minimum_size.x = 166
 			v.add_child(t)
@@ -180,7 +180,7 @@ func _frame(s: Control) -> void:
 		v.add_theme_constant_override("separation", 2)
 		hb.add_child(v)
 		v.add_child(UI.line("%s, level %d" % [c.name, c.level], 19, UI.class_color(c.cls).lightened(0.25), "bold"))
-		v.add_child(UI.line("%d / %d HP     Curse %d / 10" % [c.hp, c.max, c.curse], 15))
+		v.add_child(UI.line("%d / %d HP   Speed %d   Curse %d / 10" % [c.hp, c.max, Run.speed_of(c), c.curse], 15))
 		v.add_child(UI.bar(c.hp, c.max, UI.GREEN, 190, 9))
 		v.add_child(UI.bar(c.curse, 10, UI.PURPLE, 190, 9))
 		d.node.tooltip_text = UI.wrap("Click to see skills.\n\n" + UI.KEYWORDS["Curse"], 58)

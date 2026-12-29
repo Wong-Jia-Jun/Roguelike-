@@ -30,7 +30,14 @@ func foe(B: Dictionary, x: int, y: int, hp := 30, kind := "ghoul") -> Dictionary
 	var f := E.spawn_foe(B, kind, x, y)
 	f.hp = hp
 	f.max = hp
+	B.order.append(f.id)
 	return f
+
+## Ends turns until the round is over.
+func whole_round(B: Dictionary) -> void:
+	var r: int = B.round
+	while B.round == r and B.over == "":
+		E.end_turn(B)
 
 func _init() -> void:
 	var B := field()
@@ -119,16 +126,16 @@ func _init() -> void:
 	ok("overload", [a.dead, b.hp], [true, 28])
 
 	B = field(); a = foe(B, 5, 5); a.sin = 3; a.armor = 1; a.guard = 9
-	E.end_turn(B)
+	whole_round(B)
 	ok("sin ignores armour and guard, then fades", [a.hp, a.sin], [27, 2])
 
 	B = field({cleric = ["unforgiven", "stern"]}, ["blackcandle"]); a = foe(B, 5, 5)
 	E.use_skill(B, B.units[4], "accuse", 5, 5)
-	E.end_turn(B)
+	whole_round(B)
 	ok("unforgiven + stern + black candle", [a.hp, a.sin], [23, 3])
 
 	B = field({cleric = ["guilt", "burial"]}); a = foe(B, 5, 5, 2); b = foe(B, 7, 0); a.sin = 6
-	E.end_turn(B)
+	whole_round(B)
 	ok("guilt passes sin on, burial leaves a stone", [[b.hp, b.sin], E.live(B).any(func(u): return u.kind == "stone")], [[25, 4], true])
 
 	B = field({cleric = ["judgement"]}); a = foe(B, 5, 5); a.sin = 7
@@ -165,6 +172,50 @@ func _init() -> void:
 	var C := E.clone(B)
 	E.end_turn(C)
 	ok("previews never touch the real battle", var_to_str(B), before)
+
+	# ---- turn order
+	B = field()
+	var cls_of := func(id): return E.by_id(B, id).cls
+	ok("fastest first", B.order.map(cls_of), ["ranger", "mage", "cleric", "knight"])
+	ok("the fastest starts", E.current(B).cls, "ranger")
+	B.units[2].used = ["quickshot"]
+	B.units[2].vigor = 0
+	B.units[1].vigor = 5
+	a = foe(B, 7, 0)
+	E.end_turn(B)
+	ok("ending a turn passes to the next crew member only", [E.current(B).cls, B.round, B.units[2].used, B.units[2].vigor], ["mage", 1, [], 2])
+	ok("vigor given while waiting is kept", B.units[1].vigor, 5)
+
+	B = field(); K = B.units[1]; a = foe(B, 3, 2)
+	a.intent = {p = "melee", dmg = 2, r = 1, dx = -1, dy = 0}
+	K.guard = 1
+	for i in 3: E.end_turn(B)
+	ok("slow foe has not struck yet", [E.current(B).cls, K.hp], ["knight", 20])
+	E.end_turn(B)
+	ok("it strikes on its own turn, and Guard lasted until then", [K.hp, B.round], [19, 2])
+	ok("then shows its next attack", a.intent != null, true)
+
+	B = field(); a = foe(B, 5, 5, 2); a.sin = 2; a.intent = {p = "hunt", dmg = 5, r = 9, mark = 2}
+	whole_round(B)
+	ok("sin can kill before the attack lands", [a.dead, B.units[1].hp], [true, 20])
+
+	B = field({mage = ["totem"]}); M = B.units[3]; a = foe(B, 3, 3)
+	E.end_turn(B)
+	E.use_skill(B, M, "totem", 1, 3)
+	E.end_turn(B)
+	ok("totem acts right after the mage", [a.hp, E.current(B).cls], [28, "cleric"])
+
+	B = field(); K = B.units[1]; a = foe(B, 7, 0); K.down = true; K.hp = 0
+	for i in 3: E.end_turn(B)
+	ok("the fallen are skipped", [B.round, E.current(B).cls], [2, "ranger"])
+
+	B = field(); E.guard(B, B.units[0], 4); a = foe(B, 7, 0); a.stun = 1; a.hp = 1
+	B.waves = [{round = 9, kinds = []}]
+	a.intent = null
+	E.next_round(B)
+	ok("coffin Guard lasts through the next round", B.units[0].guard, 4)
+	E.next_round(B)
+	ok("and then fades", B.units[0].guard, 0)
 
 	for cls in Data.CLASSES:
 		var o := {seed = 3, relics = [], region = 2}

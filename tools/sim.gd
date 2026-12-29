@@ -25,8 +25,8 @@ func score(B: Dictionary) -> float:
 	return s
 
 func play_turn(B: Dictionary) -> void:
-	for pass_n in 2:
-		for u0 in E.crew(B):
+	for pass_n in 1:
+		for u0 in [E.current(B)]:
 			var guard_n := 0
 			while guard_n < 8 and B.over == "":
 				guard_n += 1

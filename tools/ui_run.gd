@@ -24,9 +24,10 @@ func _go() -> void:
 			var v: BattleView = main.root.get_child(0).get_child(0)
 			if v.help: v.show_help()
 			while v.B.over == "":
-				# hover every tile with every skill once a turn, so previews are exercised too
-				for u in E.crew(v.B):
+				# aim every skill once a turn, so previews are exercised too
+				for u in [E.current(v.B)]:
 					v.select(u.id)
+					v.over_id = u.id
 					for id in u.skills:
 						v.hover_skill = id
 						v._show_info()
@@ -38,7 +39,7 @@ func _go() -> void:
 								v._show_info()
 							v.skill = ""
 				v.hover_skill = ""
-				var u0 = E.crew(v.B)[0]
+				var u0 = E.current(v.B)
 				v.select(u0.id)
 				if not v.reach.is_empty():
 					var c: Array = v.reach[-1]
@@ -50,6 +51,7 @@ func _go() -> void:
 				while v.busy() and not v.ended: await process_frame
 				v.end_turn()
 				while v.busy() and not v.ended: await process_frame
+			print("fight %d %s after %d rounds" % [R.fights, v.B.over, v.B.round])
 			while main.R.battle != null and main.R.over == "": await process_frame
 			continue
 		var q := Run.current(R)

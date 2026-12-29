@@ -34,6 +34,12 @@ var hover_skill := ""
 var banner := ""
 var banner_t := 0.0
 var help: Control
+var turn_id := -1       # whose turn it was when we last looked
+var line := []         # the turn order on show, which lags behind the rules during playback
+var strip: Control
+var strip_ids := []    # [rect, unit id] for each portrait
+var shown_round := 1
+var over_id := -1      # unit whose portrait is under the mouse
 var ended := false
 var fast := false
 
@@ -54,7 +60,7 @@ func _ready() -> void:
 	hud.set_anchors_preset(PRESET_FULL_RECT)
 	hud.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(hud)
-	_pick_first()
+	line = E.upcoming(B)
 	_changed()
 	say_banner("%s" % (Foes.DATA[Data.BOSSES[R.region]].name if B.boss else "Round %d" % B.round))
 	if R.fights == 0 and B.round == 1:
@@ -89,21 +95,27 @@ func busy() -> bool:
 func unit(id: int):
 	return E.by_id(B, id)
 
-func _pick_first() -> void:
-	if E.alive(unit(sel)) if sel >= 0 else false:
-		return
-	sel = -1
-	for u in E.crew(B):
-		sel = u.id
-		break
+## Only the crew member whose turn it is can act; anyone can be looked at.
+func acting() -> bool:
+	return sel >= 0 and sel == turn_id
+
+func _follow_turn() -> void:
+	var u = E.current(B)
+	var id: int = u.id if u != null and u.side == "crew" and E.alive(u) else -1
+	if id != turn_id or not E.alive(unit(sel) if sel >= 0 else null):
+		turn_id = id
+		sel = id
 
 func _changed() -> void:
+	if B.over == "" and not E.alive(E.current(B)):
+		undo = []
+		E.end_turn(B) # they fell on their own turn
 	queue.append_array(B.fx)
 	B.fx = []
 	pv = {}
 	pv_key = ""
 	fc = E.forecast(B) if B.over == "" else {}
-	_pick_first()
+	_follow_turn()
 	_retarget()
 	if queue.is_empty():
 		_hud()
@@ -112,7 +124,8 @@ func _retarget() -> void:
 	reach = []
 	targets = []
 	var u = unit(sel) if sel >= 0 else null
-	if not E.alive(u):
+	if not E.alive(u) or not acting():
+		skill = ""
 		return
 	if skill != "" and not E.can_use(B, u, skill):
 		skill = ""
@@ -131,7 +144,7 @@ func select(id: int) -> void:
 
 func pick_skill(id: String) -> void:
 	var u = unit(sel)
-	if busy() or not E.alive(u) or not E.can_use(B, u, id):
+	if busy() or not acting() or not E.alive(u) or not E.can_use(B, u, id):
 		return
 	skill = "" if skill == id else id
 	_retarget()
@@ -160,7 +173,7 @@ func click(c: Vector2i) -> void:
 		_retarget()
 		_hud()
 		return
-	if E.alive(u) and reach.any(func(t): return t[0] == c.x and t[1] == c.y):
+	if E.alive(u) and acting() and reach.any(func(t): return t[0] == c.x and t[1] == c.y):
 		undo.append(E.clone(B))
 		E.move_crew(B, u, c.x, c.y)
 		_changed()
@@ -211,6 +224,8 @@ func _gui_input(e: InputEvent) -> void:
 			click(hover)
 		elif e.button_index == MOUSE_BUTTON_RIGHT and not busy():
 			skill = ""
+			if turn_id >= 0:
+				sel = turn_id
 			_retarget()
 			_hud()
 
@@ -314,6 +329,7 @@ func _process(dt: float) -> void:
 
 func _settle() -> void:
 	tiles = B.tiles.duplicate()
+	line = E.upcoming(B)
 	for u in B.units:
 		if E.alive(u) and V.has(u.id):
 			V[u.id].hp = u.hp
@@ -409,7 +425,17 @@ func _play(e: Dictionary) -> float:
 			tiles[e.y * E.W + e.x] = e.to
 			if e.to == "water": Sfx.play("water")
 			return 0.02
+		"turn":
+			line = e.line
+			_strip()
+			if v == null: return 0.0
+			if v.u.side == "crew":
+				_float(e.id, "%s's turn" % v.u.name, UI.GOLD, 22)
+				return 0.1
+			v.hop = 0.8
+			return 0.22
 		"round":
+			shown_round = e.n
 			say_banner("Round %d" % e.n)
 			return 0.35
 		"grab":
@@ -491,7 +517,7 @@ func _draw() -> void:
 			if f.intent == null or f.stun:
 				continue
 			var a := E.aim(B, f, f.intent, f.x, f.y)
-			var loud: bool = hv != null and hv.id == f.id
+			var loud: bool = (hv != null and hv.id == f.id) or over_id == f.id
 			for c in a.hit:
 				hot[Vector2i(c[0], c[1])] = hot.get(Vector2i(c[0], c[1]), false) or loud
 			if f.intent.p != "zone" and not a.hit.is_empty():
@@ -520,6 +546,11 @@ func _draw() -> void:
 			_mark(c, Color("d9d2a4"), 0.62, 2)
 		for c in targets:
 			_mark(c, UI.GOLD, 0.82, 3)
+	var over = unit(over_id) if over_id >= 0 else null
+	if E.alive(over):
+		for i in over.size:
+			for j in over.size:
+				_mark([over.x + i, over.y + j], UI.BONE, 0.95, 4)
 	if E.inb(hover.x, hover.y) and idle:
 		var p := diamond(hover.x, hover.y, 0.98)
 		p.append(p[0])
@@ -659,9 +690,65 @@ func _plate(id: int, idle: bool) -> void:
 		y -= 21
 
 # ---------- panels
+## The order of turns along the top: this round, then the next one after the gap.
+func _strip() -> void:
+	if strip and is_instance_valid(strip):
+		strip.queue_free()
+	strip = Control.new()
+	strip.mouse_filter = MOUSE_FILTER_IGNORE
+	hud.add_child(strip)
+	strip_ids = []
+	if line.is_empty():
+		return
+	var first: Array = line[0]
+	var second: Array = line[1]
+	var n := first.size() + second.size()
+	var w := minf(50, 720.0 / maxi(1, n))
+	var x := 625 - (n * w + 56) / 2
+	for part in 2:
+		var ids: Array = first if part == 0 else second
+		if part == 1:
+			var cap := UI.line("Round %d" % (B.round + 1 if queue.is_empty() else shown_round + 1), 13, UI.DIM, "bold")
+			cap.position = Vector2(x + 3, 24)
+			strip.add_child(cap)
+			x += 56
+		for i in ids.size():
+			var u = unit(ids[i])
+			if u == null:
+				continue
+			var now := part == 0 and i == 0
+			var p := PanelContainer.new()
+			p.position = Vector2(x, 8)
+			p.size = Vector2(w - 4, 52)
+			p.custom_minimum_size = p.size
+			p.clip_contents = true
+			p.add_theme_stylebox_override("panel", UI.box(UI.PANEL2 if now else UI.DARK, UI.GOLD if now else (UI.class_color(u.cls) if u.side == "crew" else (UI.RED if u.side == "foe" else UI.TEAL)), 3 if now else 2, 2))
+			if part == 1:
+				p.modulate = Color(1, 1, 1, 0.6)
+			var name: String = "%s_%s" % [u.cls, u.race] if u.side == "crew" else u.kind
+			p.add_child(UI.pic(name, w - 10, 40, u.side == "foe"))
+			p.tooltip_text = "%s, Speed %d" % [u.name, u.speed]
+			p.mouse_filter = MOUSE_FILTER_STOP
+			p.mouse_entered.connect(func(): over_id = u.id)
+			p.mouse_exited.connect(func(): if over_id == u.id: over_id = -1)
+			if u.side == "crew":
+				p.gui_input.connect(func(e):
+					if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and not busy() and E.alive(unit(u.id)):
+						select.call_deferred(u.id))
+			strip.add_child(p)
+			var sp := UI.line(str(u.speed), 14, UI.KEY_COLORS["Speed"], "bold")
+			sp.position = Vector2(x + 4, 42)
+			sp.add_theme_constant_override("outline_size", 5)
+			sp.add_theme_color_override("font_outline_color", UI.INK)
+			strip.add_child(sp)
+			x += w
+
 func _hud() -> void:
 	for c in hud.get_children():
 		c.queue_free()
+	over_id = -1
+	shown_round = B.round
+	_strip()
 	# crew, left
 	var col := VBoxContainer.new()
 	col.position = Vector2(12, 12)
@@ -681,7 +768,7 @@ func _hud() -> void:
 		h.add_child(v)
 		v.add_child(UI.line(u.name, 19, UI.class_color(u.cls).lightened(0.25), "bold"))
 		v.add_child(UI.line("%d / %d HP" % [u.hp, u.max] if not u.down else "Fallen", 16, UI.BONE if not u.down else UI.RED))
-		v.add_child(UI.line("Vigor %d%s" % [u.vigor, "" if u.moved else ", can move"], 15, UI.GOLD if u.vigor else UI.DIM))
+		v.add_child(UI.line(_card_line(u), 15, UI.GOLD if u.id == turn_id else UI.DIM.lightened(0.2)))
 		v.add_child(UI.bar(u.curse, 10, UI.PURPLE, 108, 8))
 		c.node.tooltip_text = UI.tip("Curse %d of 10. Vigor %d.%s\n%s" % [u.curse, u.vigor, " Grit %d." % u.grit if u.cls == "knight" else "", " ".join(u.hexes.map(func(k): return "%s: %s" % [Data.HEXES[k].name, Data.HEXES[k].up]))])
 		col.add_child(c.node)
@@ -707,7 +794,8 @@ func _hud() -> void:
 	info.mouse_filter = MOUSE_FILTER_IGNORE
 	side.add_child(info)
 	info_key = ""
-	var end := UI.button("End turn  [E]", end_turn, 23)
+	var who = unit(turn_id) if turn_id >= 0 else null
+	var end := UI.button("End %s's\nturn  [E]" % who.name if who != null else "End turn  [E]", end_turn, 21)
 	end.position = Vector2(1090, 622)
 	end.size = Vector2(178, 82)
 	end.disabled = B.over != "" or not queue.is_empty()
@@ -736,7 +824,7 @@ func _hud() -> void:
 			continue
 		i += 1
 		var s: Dictionary = Skills.DATA[id]
-		var ok := E.can_use(B, u, id)
+		var ok := acting() and E.can_use(B, u, id)
 		var c := UI.card(func(): pick_skill(id), Vector2(196, 116), UI.GOLD if skill == id else UI.class_color(u.cls).darkened(0.35), 8)
 		c.node.disabled = not ok
 		c.node.modulate = Color.WHITE if ok else Color(1, 1, 1, 0.5)
@@ -752,7 +840,7 @@ func _hud() -> void:
 		nv.mouse_filter = MOUSE_FILTER_IGNORE
 		h.add_child(nv)
 		nv.add_child(UI.line("%d. %s" % [i, s.name], 16, UI.BONE, "bold"))
-		nv.add_child(UI.line("Used" if used else "%d Vigor" % s.cost, 15, UI.DIM if used else UI.GOLD, "bold"))
+		nv.add_child(UI.line("Used" if used else "Not their turn" if not acting() else "%d Vigor" % s.cost, 15, UI.DIM if used else UI.GOLD, "bold"))
 		c.box.add_child(UI.rich(s.text if s.text.length() < 92 else s.text.get_slice(". ", 0) + "...", 14, UI.DIM.lightened(0.2)))
 		row.add_child(c.node)
 	var pas: Array = u.skills.filter(func(k): return not Skills.is_active(k))
@@ -804,7 +892,7 @@ func _show_info() -> void:
 		if o.stun:
 			add.call("Stunned: it will do nothing.", 17, UI.TEAL)
 		elif o.intent == null:
-			add.call("Not attacking this round.", 17, UI.TEAL)
+			add.call("No attack on its next turn.", 17, UI.TEAL)
 		else:
 			add.call("Next: %s%s" % [o.intent.get("label", "attack"), " for %d" % E.foe_dmg(B, o, o.intent) if o.intent.dmg else ""], 17, UI.GOLD, "bold")
 		for t in _states(o): add.call(t, 15)
@@ -832,20 +920,30 @@ func _show_info() -> void:
 			add.call("Foes shoved in here do not come back. Crew cling to the edge and take 4.")
 		elif tl == "water":
 			add.call("Black water", 24, UI.TEAL, "title")
-			add.call("Anyone standing in it is Wet. Crew who end the turn here gain 1 Curse.")
+			add.call("Anyone standing in it is Wet. Crew who end their turn here gain 1 Curse.")
 		elif tl == "rock":
 			add.call("Bone pile", 24, UI.GOLD, "title")
 			add.call("Blocks everything. Good for shoving foes into.")
 		else:
 			add.call("Round %d" % B.round, 24, UI.GOLD, "title")
-			add.call("Red tiles will be hit when you end the turn, whoever is standing there. That includes other foes.", 17)
+			add.call("Red tiles will be hit on that foe's turn, whoever is standing there. That includes other foes.", 17)
 			add.call("Water rises every %s from round 3." % ("round" if E.relic(B, "moondial") else "other round"), 16, UI.TEAL)
+
+func _card_line(u: Dictionary) -> String:
+	if u.down:
+		return ""
+	if u.id == turn_id:
+		return "Vigor %d%s" % [u.vigor, "" if u.moved else ", can move"]
+	var up := E.upcoming(B)
+	var ahead: int = (up[0] + up[1]).find(u.id)
+	return "Acts next" if ahead == 1 else "Acts in %d turns" % ahead
 
 ## What every mark on a figure means, with its current number.
 func _states(o: Dictionary) -> Array:
 	var out := []
-	if o.sin: out.append("Sin %d: takes %d damage when you end the turn, ignoring Armour and Guard. Then it drops by 1." % [o.sin, o.sin])
-	if o.guard: out.append("Guard %d: soaks up the next %d damage. Gone next turn." % [o.guard, o.guard])
+	if o.speed: out.append("Speed %d: %s" % [o.speed, _when(o)])
+	if o.sin: out.append("Sin %d: takes %d damage at the start of its turn, ignoring Armour and Guard. Then it drops by 1." % [o.sin, o.sin])
+	if o.guard: out.append("Guard %d: soaks up the next %d damage until their next turn." % [o.guard, o.guard])
 	if o.chained: out.append("Chained: hurt it and every other Chained foe takes half.")
 	if E.is_wet(B, o): out.append("Wet: Shock will arc to and from it.")
 	if o.armor: out.append("Armour %d: takes %d off every hit, down to 1." % [o.armor, o.armor])
@@ -853,6 +951,13 @@ func _states(o: Dictionary) -> Array:
 	if o.side == "crew": out.append("Curse %d of 10: at 10 they are Hexed, changed for good." % o.curse)
 	if o.elite: out.append("Crowned: more HP, and 1 more damage.")
 	return out
+
+func _when(o: Dictionary) -> String:
+	if o.id == turn_id:
+		return "acting now."
+	var up := E.upcoming(B)
+	var ahead: int = (up[0] + up[1]).find(o.id)
+	return "acts next." if ahead == 1 else "%d turns away." % ahead
 
 func show_help() -> void:
 	if help and is_instance_valid(help):
@@ -873,10 +978,10 @@ func show_help() -> void:
 	p.add_child(v)
 	v.add_child(UI.label("How to stay above ground", 38, UI.GOLD, "title"))
 	for t in [["coffin", "Protect the coffin. If it breaks, or the whole crew falls, the descent is over."],
-		["m_blade", "Foes always show what they will do next. Red tiles get hit when you end the turn. The red numbers are the damage your side is about to take."],
-		["n_fight", "To act: click a crew member, click a pale tile to move, then click a skill and click a gold target. Right-click cancels, Z undoes a move."],
+		["m_blade", "Foes always show what they will do next. Red tiles get hit on that foe's turn. The red numbers are the damage your side is about to take."],
+		["n_fight", "On someone's turn, click a pale tile to move, then click a skill and click a gold target. Right-click cancels, Z undoes a move."],
 		["m_shove", "Attacks move with the attacker. Shove a foe and it may hit its friend instead, or step into a pit."],
-		["m_vigor", "Each turn everyone can move once and spend 2 Vigor. Each skill works once per turn. Hover a target to see exactly what will happen."],
+		["m_vigor", "Turns run fastest first, shown along the top. On their turn, crew can move once, spend 2 Vigor, and use each skill once. Hover a target to see exactly what will happen."],
 		["m_chain", "Skills feed each other. Chain foes together, soak them, pile on Sin, then hurt just one."],
 		["m_water", "Water creeps in from behind. Crates vanish after a few rounds. Do not dawdle."]]:
 		var h := HBoxContainer.new()
