@@ -42,7 +42,9 @@ Repeat Offender, Unforgiven and Guilt by Association; Bottomless Grudge with Sim
 | `scripts/engine.gd` | battle rules, no drawing |
 | `scripts/run.gd` | map, rewards, camp, shop, saving |
 | `scripts/battle_view.gd`, `main.gd`, `ui.gd`, `sfx.gd` | screens and sound |
-| `tools/art/` | the drawings, as code. `node tools/art/build.js` renders them to `assets/sprites` |
+| `scripts/moves.gd` | what each skill and foe attack looks like: pose, projectile, burst. Cannot affect the rules |
+| `scripts/rig.gd`, `battle_fx.gd` | how figures move, and the particles |
+| `tools/art/` | the drawings, as code. `node tools/art/build.js` renders the still pictures to `assets/sprites`; `node tools/art/rig.js` cuts the figures into moving parts in `assets/rigs` |
 
 To add a skill, add an entry in `skills.gd`, then its effect in `Skills.use` (active) or `Hooks.run` (passive).
 Keep dictionary keys that get stored as quoted strings: Godot's `key = value` style makes StringNames, which arrays do not match against Strings.
@@ -54,6 +56,7 @@ godot --headless --path . -s tools/test_rules.gd                      # rule che
 xvfb-run godot --fixed-fps 60 --path . -s tools/click_test.gd          # (add `-- 0 4` to split) plays with real mouse clicks: run before every release
 tools/balance.sh 2                                                    # a bot plays full runs on 4 cores
 godot --headless --fixed-fps 60 --path . -s tools/ui_run.gd -- 1      # a bot plays one run through the real screens
+xvfb-run godot --fixed-fps 60 --path . -s tools/film.gd -- /tmp/film hook,foe:hog  # saves frames of a move, to check the motion
 ```
 
 Fonts: Grenze Gotisch and Alegreya Sans, under the SIL Open Font License (`assets/fonts`).

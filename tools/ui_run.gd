@@ -6,6 +6,7 @@ func _init() -> void:
 	_go.call_deferred()
 
 func _go() -> void:
+	BattleView.pace = 5.0
 	var a := OS.get_cmdline_user_args()
 	var o := {seed = (int(a[0]) if a.size() else 1) * 7717}
 	var main = load("res://main.tscn").instantiate()

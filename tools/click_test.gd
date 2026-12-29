@@ -32,6 +32,7 @@ func _init() -> void:
 func _go() -> void:
 	# nothing here looks at the picture; needs --fixed-fps 60
 	RenderingServer.render_loop_enabled = false
+	BattleView.pace = 3.0
 	var a := OS.get_cmdline_user_args()
 	var from := int(a[0]) if a.size() > 1 else 0
 	var to_n := int(a[1]) if a.size() > 1 else 12

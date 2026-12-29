@@ -157,6 +157,27 @@ static func pic(name: String, w: float, h: float, flip := false) -> TextureRect:
 	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return t
 
+## A living portrait: the same picture as pic(), but it breathes and blinks.
+class Figure extends Control:
+	var kind := ""
+	var race := ""
+	var clock := randf() * 20.0
+	func _process(dt: float) -> void:
+		clock += dt
+		queue_redraw()
+	func _draw() -> void:
+		var h := minf(size.y, size.x * 416.0 / 384.0)
+		Rig.draw(self, kind, race, Vector2(size.x / 2, size.y / 2 + h * 0.385), h, 1.0, Rig.idle(kind, clock, 1))
+
+static func figure(kind: String, race: String, w: float, h: float) -> Figure:
+	var f := Figure.new()
+	f.kind = kind
+	f.race = race
+	f.custom_minimum_size = Vector2(w, h)
+	f.size = Vector2(w, h)
+	f.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return f
+
 static func button(text: String, cb: Callable, size := 20) -> Button:
 	var b := Button.new()
 	b.text = text
