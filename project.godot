@@ -31,6 +31,7 @@ textures/canvas_textures/default_texture_filter=2
 [importer_defaults]
 
 texture={
-"compress/mode": 0,
+"compress/mode": 1,
+"compress/lossy_quality": 0.88,
 "mipmaps/generate": true
 }

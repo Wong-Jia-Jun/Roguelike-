@@ -28,6 +28,7 @@ func _clear(bg := "", dim := 0.0) -> Control:
 		var t := UI.pic(bg, 1280, 720)
 		t.stretch_mode = TextureRect.STRETCH_SCALE
 		t.set_anchors_preset(Control.PRESET_FULL_RECT)
+		dim = maxf(dim, 0.45) if bg.begins_with("bg_") else dim
 		t.modulate = Color(1 - dim, 1 - dim, 1 - dim)
 		s.add_child(t)
 	return s
@@ -62,7 +63,7 @@ func refresh() -> void:
 	if q.is_empty():
 		map_screen()
 		return
-	call("_q_" + q.type, q)
+	call("_q_" + str(q.type), q)
 
 func _next() -> void:
 	Run.done(R)
@@ -192,8 +193,8 @@ func sheet(ci: int) -> void:
 	root.add_child(veil)
 	_put(veil, UI.pic("%s_%s" % [c.cls, c.race], 270, 300), 30, 130)
 	var who := UI.label("%s\n%s %s, level %d" % [c.name, Data.RACES[c.race].name, Data.CLASSES[c.cls].name, c.level], 24, UI.class_color(c.cls).lightened(0.25), "title", true)
-	_put(veil, who, 30, 430, 270, 60)
-	_put(veil, UI.label("%s\n%s" % [Data.CLASSES[c.cls].text, Data.RACES[c.race].text], 17, UI.DIM, "body", true), 40, 500, 250, 80)
+	_put(veil, who, 30, 420, 270, 60)
+	_put(veil, UI.label("%s\n%s" % [Data.CLASSES[c.cls].text, Data.RACES[c.race].text], 17, UI.DIM, "body", true), 40, 498, 250, 80)
 	var f := HFlowContainer.new()
 	f.add_theme_constant_override("h_separation", 10)
 	f.add_theme_constant_override("v_separation", 8)
@@ -313,7 +314,7 @@ func _q_spoils(q: Dictionary) -> void:
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 26)
 	_put(s, h, 200, 230)
-	for t in [["n_shop", "+%d gold" % q.gold], ["n_elite", "%d put down" % q.kills], ["crate", "%d crates" % q.crates], ["m_blade", "Best hit: %d" % q.best]]:
+	for t in [["n_shop", "+%d gold" % q.gold], ["n_elite", "%d put down" % q.kills], ["crate", "%d crate%s" % [q.crates, "" if q.crates == 1 else "s"]], ["m_blade", "Best hit: %d" % q.best]]:
 		var p := PanelContainer.new()
 		p.custom_minimum_size = Vector2(200, 190)
 		var v := VBoxContainer.new()
@@ -431,7 +432,7 @@ func _q_event(q: Dictionary) -> void:
 			d.box.add_child(UI.label(c.hint, 17, UI.GOLD))
 			if R.gold < c.get("need", 0):
 				d.node.disabled = true
-				d.node.modulate.a = 0.5
+				d.node.modulate = Color(0.6, 0.58, 0.6)
 			v.add_child(d.node)
 	_frame(s)
 
@@ -448,7 +449,7 @@ func _q_camp(q: Dictionary) -> void:
 		d.box.add_child(UI.label(Run.CAMP[k][1], 19))
 		if q.done.has(k):
 			d.node.disabled = true
-			d.node.modulate.a = 0.45
+			d.node.modulate = Color(0.5, 0.48, 0.5)
 		h.add_child(d.node)
 	_frame(s)
 
@@ -477,7 +478,7 @@ func _q_shop(q: Dictionary) -> void:
 		d.box.add_child(UI.label("Sold" if o.has("sold") else "%d gold" % o.price, 19, UI.GOLD, "bold"))
 		if o.has("sold") or R.gold < o.price:
 			d.node.disabled = true
-			d.node.modulate.a = 0.5
+			d.node.modulate = Color(0.6, 0.58, 0.6)
 		g.add_child(d.node)
 	_put(s, UI.button("Move on", _next, 22), 555, 546, 170, 50)
 	_frame(s)
@@ -486,7 +487,7 @@ func _q_shop(q: Dictionary) -> void:
 func ending() -> void:
 	Run.clear_save()
 	var won: bool = R.over == "win"
-	var s := _clear("title" if won else "bg_%d" % R.region, 0.6)
+	var s := _clear("bg_%d" % R.region, 0.6)
 	var odd := 0
 	for c in R.crew:
 		if not c.gone: odd += c.hexes.size()

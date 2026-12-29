@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/knight_human.png-13b6d41e6e89b9fa46d9b3cad16b
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.88
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

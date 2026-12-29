@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/mage_elf.png-998b3ede23b71d7af6d6c84545711f3c
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.88
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

@@ -440,7 +440,7 @@ func _mark(c: Array, col: Color, k := 0.9, w := 3.0) -> void:
 	draw_polyline(p, col, w, true)
 
 func _draw() -> void:
-	draw_texture_rect(UI.tex("bg_%d" % B.region), Rect2(0, -70, 1280, 720), false)
+	draw_texture_rect(UI.tex("bg_%d" % B.region), Rect2(0, -70, 1280, 720), false, Color(0.5, 0.48, 0.52))
 	draw_rect(Rect2(0, 560, 1280, 160), Color("0c080c"))
 	# floor
 	for y in E.H:
@@ -561,6 +561,7 @@ func _unit(id: int) -> void:
 	elif u.stun: mod = Color(0.62, 0.62, 0.78, v.alpha)
 	elif u.elite: mod = Color(1.12, 0.86, 0.8, v.alpha)
 	var foot := p + Vector2(0, 14 + fly - v.hop * 14)
+	if u.kind == "bat": foot.y += 34
 	if u.side in ["coffin", "prop"]: breathe = 0
 	if v.gone and u.side == "crew":
 		mod = Color(0.45, 0.4, 0.5, 0.55)
@@ -684,7 +685,7 @@ func _hud() -> void:
 	var end := UI.button("End turn  [E]", end_turn, 23)
 	end.position = Vector2(1090, 622)
 	end.size = Vector2(178, 82)
-	end.disabled = B.over != "" or busy()
+	end.disabled = B.over != "" or not queue.is_empty()
 	end.add_theme_stylebox_override("normal", UI.box(Color("7b2230"), UI.INK))
 	end.add_theme_stylebox_override("hover", UI.box(Color("9b2f3d"), UI.GOLD))
 	hud.add_child(end)
@@ -702,7 +703,7 @@ func _hud() -> void:
 	if not E.alive(u):
 		return
 	var row := HBoxContainer.new()
-	row.position = Vector2(12, 590)
+	row.position = Vector2(12, 594)
 	hud.add_child(row)
 	var i := 0
 	for id in u.skills:
@@ -711,7 +712,7 @@ func _hud() -> void:
 		i += 1
 		var s: Dictionary = Skills.DATA[id]
 		var ok := E.can_use(B, u, id)
-		var c := UI.card(func(): pick_skill(id), Vector2(152, 114), UI.GOLD if skill == id else UI.class_color(u.cls).darkened(0.35), 8)
+		var c := UI.card(func(): pick_skill(id), Vector2(196, 116), UI.GOLD if skill == id else UI.class_color(u.cls).darkened(0.35), 8)
 		c.node.disabled = not ok
 		c.node.modulate = Color.WHITE if ok else Color(1, 1, 1, 0.5)
 		c.node.mouse_entered.connect(func(): hover_skill = id; info_key = "")
@@ -719,22 +720,26 @@ func _hud() -> void:
 		var h := HBoxContainer.new()
 		h.mouse_filter = MOUSE_FILTER_IGNORE
 		c.box.add_child(h)
-		h.add_child(UI.pic(UI.mark(id), 42, 42))
+		h.add_child(UI.pic(UI.mark(id), 34, 34))
 		var used: bool = u.used.has(id)
-		h.add_child(UI.line("Used" if used else "%d Vigor" % s.cost, 16, UI.DIM if used else UI.GOLD, "bold"))
-		var l := UI.label("%d. %s" % [i, s.name], 17, UI.BONE, "bold")
-		l.custom_minimum_size.x = 134
-		c.box.add_child(l)
+		var nv := VBoxContainer.new()
+		nv.add_theme_constant_override("separation", -3)
+		nv.mouse_filter = MOUSE_FILTER_IGNORE
+		h.add_child(nv)
+		nv.add_child(UI.line("%d. %s" % [i, s.name], 16, UI.BONE, "bold"))
+		nv.add_child(UI.line("Used" if used else "%d Vigor" % s.cost, 15, UI.DIM if used else UI.GOLD, "bold"))
+		c.box.add_child(UI.label(s.text if s.text.length() < 92 else s.text.get_slice(". ", 0) + "...", 14, UI.DIM.lightened(0.2)))
 		row.add_child(c.node)
 	var pas: Array = u.skills.filter(func(k): return not Skills.is_active(k))
 	if not pas.is_empty():
-		var flow := HFlowContainer.new()
-		flow.custom_minimum_size = Vector2(maxf(120, 1060 - i * 162), 0)
-		row.add_child(flow)
+		var flow := HBoxContainer.new()
+		flow.add_theme_constant_override("separation", 4)
+		flow.position = Vector2(12, 540)
+		hud.add_child(flow)
 		for id in pas:
 			var b := PanelContainer.new()
 			b.add_theme_stylebox_override("panel", UI.box(UI.DARK, UI.INK, 2, 5))
-			b.add_child(UI.pic(UI.mark(id), 38, 38))
+			b.add_child(UI.pic(UI.mark(id), 32, 32))
 			b.mouse_entered.connect(func(): hover_skill = id; info_key = "")
 			b.mouse_exited.connect(func(): if hover_skill == id: hover_skill = ""; info_key = "")
 			flow.add_child(b)
@@ -819,7 +824,7 @@ func show_help() -> void:
 	help.set_anchors_preset(PRESET_FULL_RECT)
 	add_child(help)
 	var p := PanelContainer.new()
-	p.position = Vector2(270, 60)
+	p.position = Vector2(270, 40)
 	p.custom_minimum_size = Vector2(740, 0)
 	p.add_theme_stylebox_override("panel", UI.box(UI.PANEL, UI.GOLD, 3, 26))
 	help.add_child(p)

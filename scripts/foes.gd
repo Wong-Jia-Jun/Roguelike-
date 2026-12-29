@@ -4,24 +4,24 @@ extends RefCounted
 
 const DATA := {
 	# The Bone Road
-	ghoul = {name = "Ghoul", hp = 6, move = 3, atk = {p = "melee", dmg = 2}, text = "Bites the tile in front of it."},
-	archer = {name = "Bone Archer", hp = 5, move = 2, atk = {p = "line", dmg = 2, r = 8}, text = "Shoots the first thing in a straight line. Put something else in the way."},
-	bloater = {name = "Bloater", hp = 7, move = 2, atk = {p = "burst", dmg = 2}, text = "Lashes out on all four sides. Bursts when killed, dealing 3 to everything beside it."},
-	bat = {name = "Crypt Bat", hp = 5, move = 4, fly = true, atk = {p = "hunt", dmg = 2, r = 4}, text = "Picks one victim and follows them anywhere within 4 tiles. Flies over pits."},
+	"ghoul": {name = "Ghoul", hp = 6, move = 3, atk = {p = "melee", dmg = 2}, text = "Bites the tile in front of it."},
+	"archer": {name = "Bone Archer", hp = 5, move = 2, atk = {p = "line", dmg = 2, r = 8}, text = "Shoots the first thing in a straight line. Put something else in the way."},
+	"bloater": {name = "Bloater", hp = 7, move = 2, atk = {p = "burst", dmg = 2}, text = "Lashes out on all four sides. Bursts when killed, dealing 3 to everything beside it."},
+	"bat": {name = "Crypt Bat", hp = 5, move = 4, fly = true, atk = {p = "hunt", dmg = 2, r = 4}, text = "Picks one victim and follows them anywhere within 4 tiles. Flies over pits."},
 	# The Drowned Cloister
-	monk = {name = "Drowned Monk", hp = 14, move = 4, atk = {p = "melee", dmg = 4, push = 1}, text = "Strikes the tile in front and Shoves what it hits."},
-	censer = {name = "Censer Wisp", hp = 11, move = 3, fly = true, atk = {p = "lob", dmg = 4, r = 5}, text = "Lobs over obstacles at a fixed offset, and turns the tile to water. Flies."},
-	hog = {name = "Grave Hog", hp = 14, move = 3, atk = {p = "charge", dmg = 4, r = 5, push = 2}, text = "Charges in a line and Shoves the first thing it meets 2 tiles."},
-	warden = {name = "Bell Warden", hp = 15, armor = 1, move = 3, atk = {p = "melee", dmg = 3}, text = "Armoured. After it attacks, foes beside it gain 3 Guard for your next turn."},
+	"monk": {name = "Drowned Monk", hp = 14, move = 4, atk = {p = "melee", dmg = 4, push = 1}, text = "Strikes the tile in front and Shoves what it hits."},
+	"censer": {name = "Censer Wisp", hp = 11, move = 3, fly = true, atk = {p = "lob", dmg = 4, r = 5}, text = "Lobs over obstacles at a fixed offset, and turns the tile to water. Flies."},
+	"hog": {name = "Grave Hog", hp = 14, move = 3, atk = {p = "charge", dmg = 4, r = 5, push = 2}, text = "Charges in a line and Shoves the first thing it meets 2 tiles."},
+	"warden": {name = "Bell Warden", hp = 15, armor = 1, move = 3, atk = {p = "melee", dmg = 3}, text = "Armoured. After it attacks, foes beside it gain 3 Guard for your next turn."},
 	# The Royal Deep
-	gaoler = {name = "Gaoler", hp = 24, move = 3, atk = {p = "hook", dmg = 5, r = 6}, text = "Hooks the first thing in a line and drags it over."},
-	executioner = {name = "Executioner", hp = 26, armor = 1, move = 3, atk = {p = "sweep", dmg = 7}, text = "Armoured. Swings across the three tiles in front of it."},
-	widow = {name = "Bone Widow", hp = 20, move = 2, text = "Keeps its distance and hatches a Ghoul every round."},
-	revenant = {name = "Revenant", hp = 22, move = 4, atk = {p = "hunt", dmg = 5, r = 4}, text = "Swears revenge on one crew member and follows them within 4 tiles."},
+	"gaoler": {name = "Gaoler", hp = 24, move = 3, atk = {p = "hook", dmg = 5, r = 6}, text = "Hooks the first thing in a line and drags it over."},
+	"executioner": {name = "Executioner", hp = 26, armor = 1, move = 3, atk = {p = "sweep", dmg = 7}, text = "Armoured. Swings across the three tiles in front of it."},
+	"widow": {name = "Bone Widow", hp = 20, move = 2, text = "Keeps its distance and hatches a Ghoul every round."},
+	"revenant": {name = "Revenant", hp = 22, move = 4, atk = {p = "hunt", dmg = 5, r = 4}, text = "Swears revenge on one crew member and follows them within 4 tiles."},
 	# Bosses
-	sexton = {name = "The Sexton", hp = 80, move = 0, size = 2, boss = true, anchored = true, text = "Digs graves for a living, and is not picky about who is ready. Too heavy to Shove: trying counts as a collision."},
-	choir = {name = "The Choir", hp = 190, move = 0, size = 2, boss = true, anchored = true, text = "Forty monks, one throat. Too heavy to Shove: trying counts as a collision."},
-	king = {name = "Aldric, Late King", hp = 330, move = 0, size = 2, boss = true, anchored = true, text = "Not dead enough. Every HP the coffin has lost gave him 2 more. Too heavy to Shove: trying counts as a collision."},
+	"sexton": {name = "The Sexton", hp = 80, move = 0, size = 2, boss = true, anchored = true, text = "Digs graves for a living, and is not picky about who is ready. Too heavy to Shove: trying counts as a collision."},
+	"choir": {name = "The Choir", hp = 190, move = 0, size = 2, boss = true, anchored = true, text = "Forty monks, one throat. Too heavy to Shove: trying counts as a collision."},
+	"king": {name = "Aldric, Late King", hp = 330, move = 0, size = 2, boss = true, anchored = true, text = "Not dead enough. At half HP he shrugs everything off and cannot be hurt again that round. Every HP the coffin has lost gave him 2 more. Too heavy to Shove: trying counts as a collision."},
 }
 
 const ZONES := [

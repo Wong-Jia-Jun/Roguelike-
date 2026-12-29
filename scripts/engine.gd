@@ -173,6 +173,17 @@ static func damage(B: Dictionary, t: Dictionary, n: float, o := {}) -> int:
 		blocked = mini(t.guard, amt)
 		t.guard -= blocked
 	var lost := mini(t.hp, amt - blocked)
+	if t.kind == "king":
+		if t.fresh.has("rising"):
+			lost = 0
+		elif not B.once.has("king") and (t.hp - lost) * 2 <= t.max:
+			# second wind: he stops at half, shrugs everything off, and cannot be hurt until next round
+			B.once.king = true
+			t.fresh.rising = true
+			lost = maxi(0, t.hp - t.max / 2)
+			t.sin = 0
+			t.chained = false
+			fx(B, {t = "say", id = t.id, s = "Is that all?"})
 	c.over = amt - blocked - t.hp
 	t.hp -= lost
 	c.n = amt
@@ -818,7 +829,7 @@ static func create(o: Dictionary) -> Dictionary:
 	var cx: int = B.flood + 1
 	var cy := rint(B, 2, 3)
 	spawn(B, "coffin", "coffin", cx, cy, {hp = o.coffin.hp, max = o.coffin.max, name = "The King's coffin"})
-	var seats := shuffle(B, [[cx + 1, cy - 1], [cx + 1, cy + 1], [cx, cy - 1], [cx, cy + 1]])
+	var seats := shuffle(B, [[cx + 1, cy - 2], [cx + 2, cy - 1], [cx + 2, cy + 1], [cx + 1, cy + 2]])
 	for ci in o.crew.size():
 		var c: Dictionary = o.crew[ci]
 		if c.gone:

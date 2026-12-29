@@ -399,11 +399,11 @@ static func hire(R: Dictionary) -> bool:
 	return false
 
 const CAMP := {
-	rest = ["Sleep in shifts", "Everyone heals half their HP"],
-	pray = ["Say the old prayers", "Everyone loses 4 Curse"],
-	mend = ["Mend the coffin", "Coffin repaired 7"],
-	train = ["Spar by candlelight", "The least experienced crew member learns a skill"],
-	bail = ["Dig a drain", "Water falls by 4"],
+	"rest": ["Sleep in shifts", "Everyone heals half their HP"],
+	"pray": ["Say the old prayers", "Everyone loses 4 Curse"],
+	"mend": ["Mend the coffin", "Coffin repaired 7"],
+	"train": ["Spar by candlelight", "The least experienced crew member learns a skill"],
+	"bail": ["Dig a drain", "Water falls by 4"],
 }
 
 static func camp(R: Dictionary, what: String) -> void:
