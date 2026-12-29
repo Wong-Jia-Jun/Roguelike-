@@ -1,0 +1,92 @@
+extends SceneTree
+## Selects, moves, uses skills and ends turns with real mouse events, the way a player does.
+##   xvfb-run godot --fixed-fps 60 --path . -s tools/click_test.gd
+var v: BattleView
+
+func mouse(p: Vector2, press := true) -> void:
+	var m := InputEventMouseMotion.new()
+	m.position = p
+	m.global_position = p
+	root.push_input(m)
+	await process_frame
+	await process_frame
+	if press:
+		for down in [true, false]:
+			var b := InputEventMouseButton.new()
+			b.button_index = MOUSE_BUTTON_LEFT
+			b.pressed = down
+			b.position = p
+			b.global_position = p
+			root.push_input(b)
+			await process_frame
+	await process_frame
+
+func card_for(id: String) -> Vector2:
+	var u = v.unit(v.sel)
+	var i: int = u.skills.filter(func(k): return Skills.is_active(k)).find(id)
+	return Vector2(110 + i * 206, 650)
+
+func _init() -> void:
+	_go.call_deferred()
+
+func _go() -> void:
+	var main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var tried := 0
+	var worked := 0
+	for s in 12:
+		var o := {seed = 100 + s * 77}
+		var c := Run.candidates(o)
+		main.R = Run.start(o.seed, [c[0], c[2], c[4], c[6]])
+		main.R.queue.clear()
+		main.R.fights = 1
+		Run.travel(main.R, 0)
+		main.refresh()
+		await process_frame
+		v = main.root.get_child(0).get_child(0)
+		while v.busy(): await process_frame
+		for u0 in E.crew(v.B):
+			var u = v.unit(u0.id)
+			if not E.alive(u) or v.B.over != "": continue
+			await mouse(BattleView.at(u.x, u.y))
+			# half the crew walk first, by clicking a pale tile
+			if u0.id % 2 == 0 and v.sel == u.id and not v.reach.is_empty():
+				var free := v.reach.filter(func(c): return E.targets(v.B, u, u.skills[0]) != null)
+				var to: Array = free[free.size() / 2]
+				tried += 1
+				await mouse(BattleView.at(to[0], to[1]))
+				if u.x == to[0] and u.y == to[1]: worked += 1
+				else: print("no move: ", u.cls, " to ", to, " hover ", v.hover)
+				while v.busy() and not v.ended: await process_frame
+			if v.sel != u.id:
+				print("could not select ", u.cls)
+				tried += 1
+				continue
+			for id in u.skills:
+				if v.B.over != "" or not E.alive(u) or not Skills.is_active(id) or not E.can_use(v.B, u, id): continue
+				var t := E.targets(v.B, u, id)
+				if t.is_empty(): continue
+				await mouse(card_for(id))
+				if v.skill != id:
+					print("card click ignored: ", id, " sel ", v.sel, " skill '", v.skill, "'")
+					tried += 1
+					continue
+				tried += 1
+				# aim where a player would: at the figure's body, not its feet
+				var body := E.unit_at(v.B, t[0][0], t[0][1]) != null
+				await mouse(BattleView.at(t[0][0], t[0][1]) - Vector2(0, 45 if body else 0))
+				if u.used.has(id): worked += 1
+				else: print("no effect: ", id, " at ", t[0], " aim body ", body, " hover ", v.hover)
+				while v.busy() and not v.ended: await process_frame
+				v.skill = ""
+				v._retarget()
+		# and the turn has to end from the button
+		if v.B.over == "":
+			var r: int = v.B.round
+			tried += 1
+			await mouse(Vector2(1178, 662))
+			if v.B.round > r or v.B.over != "": worked += 1
+			else: print("end turn ignored")
+	print("%d of %d clicks worked" % [worked, tried])
+	quit(0 if worked == tried else 1)

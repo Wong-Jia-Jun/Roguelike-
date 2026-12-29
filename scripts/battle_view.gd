@@ -43,7 +43,8 @@ func setup(run: Dictionary) -> void:
 	B.fx = []
 
 func _ready() -> void:
-	set_anchors_preset(PRESET_FULL_RECT)
+	# offsets too: inside the tree, anchors alone keep the old size of zero and no click ever lands
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_STOP
 	tiles = B.tiles.duplicate()
 	for u in B.units:
@@ -136,6 +137,8 @@ func pick_skill(id: String) -> void:
 	_retarget()
 	pv_key = ""
 	_hud()
+	if skill != "" and targets.is_empty():
+		_float(sel, "Nothing in reach", UI.BONE, 20)
 
 func click(c: Vector2i) -> void:
 	if B.over != "" or busy():
@@ -214,8 +217,30 @@ func _gui_input(e: InputEvent) -> void:
 ## Prefer the figure under the cursor, then the tile.
 func pick_cell(p: Vector2) -> Vector2i:
 	var c := cell_at(p)
-	if skill != "" and targets.any(func(t): return t[0] == c.x and t[1] == c.y):
-		return c
+	var me = unit(sel) if sel >= 0 else null
+	if skill != "" and me != null:
+		var kind: String = Skills.DATA[skill].aim
+		if kind == "self" and E.inb(c.x, c.y):
+			return Vector2i(me.x, me.y) # nothing to aim: a click anywhere on the field will do
+		if kind == "dir" and E.inb(c.x, c.y) and (c.x == me.x) != (c.y == me.y):
+			return Vector2i(me.x + signi(c.x - me.x), me.y + signi(c.y - me.y)) # any tile that way
+		if kind in ["line", "unit", "stone", "down"]:
+			# a figure covers the tiles behind it, so clicking its body must mean the figure
+			var hit := c
+			var front := -1.0
+			for t in targets:
+				var o = E.unit_at(B, t[0], t[1])
+				if o == null:
+					continue
+				var q := at(o.x, o.y, o.size)
+				var k := 1.0 if o.size == 1 else 2.3
+				if absf(p.x - q.x) < 30 * k and p.y < q.y + 14 and p.y > q.y - 84 * k and q.y > front:
+					front = q.y
+					hit = Vector2i(t[0], t[1])
+			if front > 0:
+				return hit
+		if targets.any(func(t): return t[0] == c.x and t[1] == c.y):
+			return c
 	if E.unit_at(B, c.x, c.y) != null or (skill == "" and reach.any(func(t): return t[0] == c.x and t[1] == c.y)):
 		return c
 	var best := c
@@ -764,6 +789,8 @@ func _show_info() -> void:
 		var s: Dictionary = Skills.DATA[sk]
 		add.call(s.name, 24, UI.GOLD, "title")
 		add.call(s.text, 18)
+		if sk == skill:
+			add.call(("Click anywhere on the field to use it. Right-click cancels." if s.aim == "self" else "Click a gold target to use it. Right-click cancels.") if not targets.is_empty() else "Nothing in reach from here. Move closer, or pick another skill.", 17, UI.GOLD, "bold")
 		if s.has("r") and s.r > 1:
 			add.call("Range %d" % (E.srange(unit(sel), s.r) if sel >= 0 else s.r), 16, UI.DIM)
 		var g := UI.glossary(s.text)
@@ -824,16 +851,17 @@ func show_help() -> void:
 	help.set_anchors_preset(PRESET_FULL_RECT)
 	add_child(help)
 	var p := PanelContainer.new()
-	p.position = Vector2(270, 40)
+	p.position = Vector2(270, 16)
 	p.custom_minimum_size = Vector2(740, 0)
 	p.add_theme_stylebox_override("panel", UI.box(UI.PANEL, UI.GOLD, 3, 26))
 	help.add_child(p)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
+	v.add_theme_constant_override("separation", 10)
 	p.add_child(v)
 	v.add_child(UI.label("How to stay above ground", 38, UI.GOLD, "title"))
 	for t in [["coffin", "Protect the coffin. If it breaks, or the whole crew falls, the descent is over."],
 		["m_blade", "Foes always show what they will do next. Red tiles get hit when you end the turn. The red numbers are the damage your side is about to take."],
+		["n_fight", "To act: click a crew member, click a pale tile to move, then click a skill and click a gold target. Right-click cancels, Z undoes a move."],
 		["m_shove", "Attacks move with the attacker. Shove a foe and it may hit its friend instead, or step into a pit."],
 		["m_vigor", "Each turn everyone can move once and spend 2 Vigor. Each skill works once per turn. Hover a target to see exactly what will happen."],
 		["m_chain", "Skills feed each other. Chain foes together, soak them, pile on Sin, then hurt just one."],

@@ -50,6 +50,7 @@ Keep dictionary keys that get stored as quoted strings: Godot's `key = value` st
 
 ```
 godot --headless --path . -s tools/test_rules.gd                      # rule checks
+xvfb-run godot --fixed-fps 60 --path . -s tools/click_test.gd          # plays with real mouse clicks: run before every release
 tools/balance.sh 2                                                    # a bot plays full runs on 4 cores
 godot --headless --fixed-fps 60 --path . -s tools/ui_run.gd -- 1      # a bot plays one run through the real screens
 ```
