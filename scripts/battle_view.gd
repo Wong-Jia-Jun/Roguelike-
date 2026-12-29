@@ -683,7 +683,7 @@ func _hud() -> void:
 		v.add_child(UI.line("%d / %d HP" % [u.hp, u.max] if not u.down else "Fallen", 16, UI.BONE if not u.down else UI.RED))
 		v.add_child(UI.line("Vigor %d%s" % [u.vigor, "" if u.moved else ", can move"], 15, UI.GOLD if u.vigor else UI.DIM))
 		v.add_child(UI.bar(u.curse, 10, UI.PURPLE, 108, 8))
-		c.node.tooltip_text = UI.wrap("Curse %d of 10. %s" % [u.curse, " ".join(u.hexes.map(func(k): return "%s: %s" % [Data.HEXES[k].name, Data.HEXES[k].up]))])
+		c.node.tooltip_text = UI.tip("Curse %d of 10. Vigor %d.%s\n%s" % [u.curse, u.vigor, " Grit %d." % u.grit if u.cls == "knight" else "", " ".join(u.hexes.map(func(k): return "%s: %s" % [Data.HEXES[k].name, Data.HEXES[k].up]))])
 		col.add_child(c.node)
 	# loot, under the crew
 	var loot := HFlowContainer.new()
@@ -694,7 +694,7 @@ func _hud() -> void:
 	for id in B.relics:
 		var p := UI.pic(id, 32, 32)
 		p.mouse_filter = MOUSE_FILTER_STOP
-		p.tooltip_text = UI.wrap("%s\n%s" % [Data.RELICS[id].name, Data.RELICS[id].text])
+		p.tooltip_text = UI.tip("%s\n%s" % [Data.RELICS[id].name, Data.RELICS[id].text])
 		loot.add_child(p)
 	# right side: info, then buttons
 	var side := PanelContainer.new()
@@ -753,7 +753,7 @@ func _hud() -> void:
 		h.add_child(nv)
 		nv.add_child(UI.line("%d. %s" % [i, s.name], 16, UI.BONE, "bold"))
 		nv.add_child(UI.line("Used" if used else "%d Vigor" % s.cost, 15, UI.DIM if used else UI.GOLD, "bold"))
-		c.box.add_child(UI.label(s.text if s.text.length() < 92 else s.text.get_slice(". ", 0) + "...", 14, UI.DIM.lightened(0.2)))
+		c.box.add_child(UI.rich(s.text if s.text.length() < 92 else s.text.get_slice(". ", 0) + "...", 14, UI.DIM.lightened(0.2)))
 		row.add_child(c.node)
 	var pas: Array = u.skills.filter(func(k): return not Skills.is_active(k))
 	if not pas.is_empty():
@@ -781,7 +781,7 @@ func _show_info() -> void:
 		info.remove_child(c)
 		c.queue_free()
 	var add := func(t: String, z := 17, col := UI.BONE, k := "body"):
-		var l := UI.label(t, z, col, k)
+		var l: Control = UI.rich(t, z, col) if k == "body" else UI.label(t, z, col, k)
 		l.custom_minimum_size.x = 210
 		info.add_child(l)
 	var sk := hover_skill if hover_skill != "" else skill
@@ -807,8 +807,7 @@ func _show_info() -> void:
 			add.call("Not attacking this round.", 17, UI.TEAL)
 		else:
 			add.call("Next: %s%s" % [o.intent.get("label", "attack"), " for %d" % E.foe_dmg(B, o, o.intent) if o.intent.dmg else ""], 17, UI.GOLD, "bold")
-		if o.sin: add.call("Sin %d: takes %d when you end the turn." % [o.sin, o.sin], 16, UI.PURPLE)
-		if o.chained: add.call("Chained to the others.", 16, UI.DIM)
+		for t in _states(o): add.call(t, 15)
 	elif o != null and o.side == "coffin":
 		add.call("The King's coffin", 24, UI.GOLD, "title")
 		add.call("%d / %d HP" % [o.hp, o.max], 17, UI.BONE, "bold")
@@ -817,6 +816,7 @@ func _show_info() -> void:
 		add.call(o.name, 24, UI.class_color(o.cls).lightened(0.2), "title")
 		add.call("%s %s, %d / %d HP" % [Data.RACES[o.race].name, Data.CLASSES[o.cls].name, o.hp, o.max], 17)
 		add.call(Data.RACES[o.race].text, 16, UI.DIM)
+		for t in _states(o): add.call(t, 15)
 		for hx in o.hexes:
 			add.call("%s: %s" % [Data.HEXES[hx].name, Data.HEXES[hx].up], 16, UI.PURPLE)
 	else:
@@ -840,6 +840,19 @@ func _show_info() -> void:
 			add.call("Round %d" % B.round, 24, UI.GOLD, "title")
 			add.call("Red tiles will be hit when you end the turn, whoever is standing there. That includes other foes.", 17)
 			add.call("Water rises every %s from round 3." % ("round" if E.relic(B, "moondial") else "other round"), 16, UI.TEAL)
+
+## What every mark on a figure means, with its current number.
+func _states(o: Dictionary) -> Array:
+	var out := []
+	if o.sin: out.append("Sin %d: takes %d damage when you end the turn, ignoring Armour and Guard. Then it drops by 1." % [o.sin, o.sin])
+	if o.guard: out.append("Guard %d: soaks up the next %d damage. Gone next turn." % [o.guard, o.guard])
+	if o.chained: out.append("Chained: hurt it and every other Chained foe takes half.")
+	if E.is_wet(B, o): out.append("Wet: Shock will arc to and from it.")
+	if o.armor: out.append("Armour %d: takes %d off every hit, down to 1." % [o.armor, o.armor])
+	if o.cls == "knight": out.append("Grit %d: spent by Knight skills for damage." % o.grit)
+	if o.side == "crew": out.append("Curse %d of 10: at 10 they are Hexed, changed for good." % o.curse)
+	if o.elite: out.append("Crowned: more HP, and 1 more damage.")
+	return out
 
 func show_help() -> void:
 	if help and is_instance_valid(help):
@@ -874,4 +887,5 @@ func show_help() -> void:
 		l.size_flags_vertical = SIZE_SHRINK_CENTER
 		h.add_child(l)
 		v.add_child(h)
+	v.add_child(UI.button("What do the words mean?", func(): add_child(UI.keyword_page()), 18))
 	v.add_child(UI.button("Lift the coffin", show_help, 22))

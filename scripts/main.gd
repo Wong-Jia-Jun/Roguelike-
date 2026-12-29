@@ -126,8 +126,8 @@ func hiring(fresh := false) -> void:
 			v.add_child(t)
 			var id: String = c.skills[-1]
 			d.box.add_child(UI.label("Already knows %s" % Skills.DATA[id].name, 17, UI.GOLD, "bold"))
-			d.box.add_child(UI.label(Skills.DATA[id].text, 16))
-			d.node.tooltip_text = UI.wrap("%s\n\n%s" % [Data.CLASSES[c.cls].text, "\n\n".join(c.skills.map(func(q): return UI.skill_tip(q)))])
+			d.box.add_child(UI.rich(Skills.DATA[id].text, 16))
+			d.node.tooltip_text = UI.tip("%s\n\n%s" % [Data.CLASSES[c.cls].text, "\n\n".join(c.skills.map(func(q): return UI.skill_tip(q)))])
 			g.add_child(d.node)
 	_put(s, UI.button("Back", title, 18), 22, 654, 110, 46)
 	_put(s, UI.button("See who else is about", func(): hiring(true), 18), 144, 654, 210, 46)
@@ -158,8 +158,9 @@ func _frame(s: Control) -> void:
 	for id in R.relics:
 		var p := UI.pic(id, 34, 34)
 		p.mouse_filter = Control.MOUSE_FILTER_STOP
-		p.tooltip_text = UI.wrap("%s\n%s" % [Data.RELICS[id].name, Data.RELICS[id].text])
+		p.tooltip_text = UI.tip("%s\n%s" % [Data.RELICS[id].name, Data.RELICS[id].text])
 		h.add_child(p)
+	_put(s, UI.button("Keywords", func(): root.add_child(UI.keyword_page()), 16), 1160, 8, 108, 36)
 	var row := HBoxContainer.new()
 	_put(s, row, 14, 608)
 	for ci in R.crew.size():
@@ -182,7 +183,7 @@ func _frame(s: Control) -> void:
 		v.add_child(UI.line("%d / %d HP     Curse %d / 10" % [c.hp, c.max, c.curse], 15))
 		v.add_child(UI.bar(c.hp, c.max, UI.GREEN, 190, 9))
 		v.add_child(UI.bar(c.curse, 10, UI.PURPLE, 190, 9))
-		d.node.tooltip_text = "Click to see skills"
+		d.node.tooltip_text = UI.wrap("Click to see skills.\n\n" + UI.KEYWORDS["Curse"], 58)
 
 ## Everything one crew member knows.
 func sheet(ci: int) -> void:
@@ -204,7 +205,8 @@ func sheet(ci: int) -> void:
 	for id in c.hexes:
 		var d := UI.card(null, Vector2(300, 118), UI.PURPLE, 10)
 		d.box.add_child(UI.label(Data.HEXES[id].name, 21, UI.PURPLE, "title"))
-		d.box.add_child(UI.label("%s %s" % [Data.HEXES[id].up, Data.HEXES[id].down], 17))
+		d.box.add_child(UI.rich("%s %s" % [Data.HEXES[id].up, Data.HEXES[id].down], 17))
+		d.node.tooltip_text = UI.tip("Hex\n" + Data.HEXES[id].up)
 		f.add_child(d.node)
 	_put(veil, UI.button("Back", veil.queue_free, 22), 90, 620, 150, 56)
 
@@ -221,8 +223,8 @@ func _skill_card(id: String, cb, size: Vector2, text := 19) -> Dictionary:
 	h.add_child(v)
 	v.add_child(UI.line(s.name, 23, UI.BONE, "title"))
 	v.add_child(UI.line(("Rare. " if s.get("rare", false) else "") + ("%d Vigor" % s.cost if s.has("cost") else "Always on"), 15, UI.GOLD, "bold"))
-	var l := UI.label(s.text, text)
-	d.box.add_child(l)
+	d.box.add_child(UI.rich(s.text, text))
+	d.node.tooltip_text = UI.wrap(UI.glossary(s.text), 58)
 	return d
 
 # ---------- map
@@ -338,8 +340,8 @@ func _q_relic(q: Dictionary) -> void:
 		var d := UI.card(func(): Sfx.play("grab"); Run.take_relic(R, id); refresh(), Vector2(250, 280), UI.GOLD if r.get("rare", false) else UI.INK, 16)
 		d.box.add_child(UI.pic(id, 210, 110))
 		d.box.add_child(UI.label(r.name, 25, UI.GOLD if r.get("rare", false) else UI.BONE, "title", true))
-		d.box.add_child(UI.label(r.text, 19, UI.BONE, "body", true))
-		d.node.tooltip_text = UI.wrap(UI.glossary(r.text))
+		d.box.add_child(UI.rich(r.text, 19, UI.BONE, true))
+		d.node.tooltip_text = UI.wrap(UI.glossary(r.text), 58)
 		h.add_child(d.node)
 	_put(s, UI.button("Leave it", func(): Run.take_relic(R, ""); refresh(), 18), 575, 530, 130, 44)
 	_frame(s)
@@ -369,7 +371,6 @@ func _q_draft(q: Dictionary) -> void:
 			d.box.add_child(UI.label("Pairs with", 15, UI.TEAL, "bold"))
 			for who in seen.keys().slice(0, 3):
 				d.box.add_child(UI.label("%s's %s" % [who, " and ".join(seen[who])], 15, UI.TEAL))
-		d.node.tooltip_text = UI.wrap(UI.glossary(Skills.DATA[id].text))
 		h.add_child(d.node)
 	_put(s, UI.button("Rest instead: heal %s 5" % c.name, func(): Run.skip_draft(R); refresh(), 18), 500, 536, 280, 44)
 	_frame(s)
@@ -398,7 +399,8 @@ func _q_hex(q: Dictionary) -> void:
 		var x: Dictionary = Data.HEXES[id]
 		var d := UI.card(func(): Sfx.play("sin"); Run.take_hex(R, id); refresh(), Vector2(310, 260), UI.PURPLE, 20)
 		d.box.add_child(UI.label(x.name, 34, UI.PURPLE, "title"))
-		d.box.add_child(UI.label(x.up, 21))
+		d.box.add_child(UI.rich(x.up, 21))
+		d.node.tooltip_text = UI.wrap(UI.glossary("Hex. " + x.up), 58)
 		d.box.add_child(UI.label(x.down, 19, UI.RED.lightened(0.2)))
 		h.add_child(d.node)
 	_frame(s)
@@ -429,7 +431,8 @@ func _q_event(q: Dictionary) -> void:
 			var c: Dictionary = ev.choices[i]
 			var d := UI.card(func(): Run.choose_event(R, i); refresh(), Vector2(740, 78), UI.INK, 11)
 			d.box.add_child(UI.label(c.label, 22, UI.BONE, "bold"))
-			d.box.add_child(UI.label(c.hint, 17, UI.GOLD))
+			d.box.add_child(UI.rich(c.hint, 17, UI.GOLD))
+			d.node.tooltip_text = UI.wrap(UI.glossary(c.hint), 58)
 			if R.gold < c.get("need", 0):
 				d.node.disabled = true
 				d.node.modulate = Color(0.6, 0.58, 0.6)
@@ -446,7 +449,8 @@ func _q_camp(q: Dictionary) -> void:
 	for k in Run.CAMP:
 		var d := UI.card(func(): Sfx.play("heal"); Run.camp(R, k); refresh(), Vector2(230, 170), UI.INK, 16)
 		d.box.add_child(UI.label(Run.CAMP[k][0], 26, UI.GOLD, "title"))
-		d.box.add_child(UI.label(Run.CAMP[k][1], 19))
+		d.box.add_child(UI.rich(Run.CAMP[k][1], 19))
+		d.node.tooltip_text = UI.wrap(UI.glossary(Run.CAMP[k][1]), 58)
 		if q.done.has(k):
 			d.node.disabled = true
 			d.node.modulate = Color(0.5, 0.48, 0.5)
@@ -474,7 +478,8 @@ func _q_shop(q: Dictionary) -> void:
 		var nm := UI.label(t[1], 24, UI.BONE, "title")
 		nm.custom_minimum_size.x = 170
 		h.add_child(nm)
-		d.box.add_child(UI.label(t[2], 18))
+		d.box.add_child(UI.rich(t[2], 18))
+		d.node.tooltip_text = UI.wrap(UI.glossary(t[2]), 58)
 		d.box.add_child(UI.label("Sold" if o.has("sold") else "%d gold" % o.price, 19, UI.GOLD, "bold"))
 		if o.has("sold") or R.gold < o.price:
 			d.node.disabled = true

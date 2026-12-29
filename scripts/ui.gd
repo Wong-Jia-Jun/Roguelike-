@@ -23,10 +23,58 @@ const KEYWORDS := {
 	"Grit": "Grit: Knights gain 1 each turn and 1 each time they are hit, up to 6.",
 	"Guard": "Guard: soaks up damage until your next turn.",
 	"Vigor": "Vigor: spent on skills. Everyone gets 2 each turn. Each skill works once per turn.",
+	"Hex": "Hex: a permanent change with an upside and a cost, taken when Curse reaches 10.",
 	"Curse": "Curse: at 10, that person is Hexed: changed for good. A third Hex takes them from you.",
+	"collision": "Collision: being shoved into a wall, a rock or someone else. 2 damage to foes, 1 to friends.",
 	"Stun": "Stunned: loses its next attack. Bosses take 3 damage instead.",
-	"gravestone": "Gravestone: blocks paths and attacks until broken.",
+	"gravestone": "Gravestone: blocks paths and attacks until broken. It has 3 HP.",
+	"arc": "Arc: one jump of a Shock from a Wet foe to the next.",
+	"Armour": "Armour: takes that much off every hit, down to 1. Sin ignores it.",
+	"Crowned": "Crowned: a tougher foe, with 80% more HP and 1 more damage.",
 }
+
+const KEY_COLORS := {"Shove": "e0ab41", "collision": "e0ab41", "Chain": "c9ccd6", "Shock": "f7e27a", "arc": "f7e27a", "Wet": "76c3bd", "Sin": "b48ad0", "Curse": "b48ad0", "Hex": "b48ad0", "Grit": "e39a86", "Guard": "8fc7e8", "Vigor": "f0a037", "Stun": "ffe08a", "gravestone": "bdbab0", "Armour": "bdbab0", "Crowned": "ff8a78"}
+static var _re: RegEx
+
+## Text with its keywords coloured, so it is clear which words have an explanation on hover.
+static func rich(text: String, size := 18, col := BONE, center := false) -> RichTextLabel:
+	if _re == null:
+		_re = RegEx.create_from_string("\\b(Shov(?:e|ed|es)|[Cc]ollisions?|collide|Chain(?:ed|s)?|Shock(?:s|ed|ing)?|arcs?|Wet|Sin|Curse|Hex(?:ed|es)?|Grit|Guard|Vigor|Stun(?:ned)?|gravestones?|Armour(?:ed)?|Crowned)\\b")
+	var out := ""
+	var at := 0
+	for m in _re.search_all(text):
+		var w := m.get_string()
+		out += text.substr(at, m.get_start() - at) + "[color=#%s]%s[/color]" % [KEY_COLORS[key_of(w)], w]
+		at = m.get_end()
+	out += text.substr(at)
+	var l := RichTextLabel.new()
+	l.bbcode_enabled = true
+	l.fit_content = true
+	l.scroll_active = false
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("normal_font_size", size)
+	l.add_theme_color_override("default_color", col)
+	l.text = "[center]%s[/center]" % out if center else out
+	return l
+
+static func key_of(w: String) -> String:
+	if w.to_lower().begins_with("colli"):
+		return "collision"
+	for k in KEY_COLORS:
+		if w.begins_with(k.left(4) if k == "Shove" else k):
+			return k
+	return "Shove"
+
+## Keywords used in a text, in the order they first appear.
+static func keys_in(text: String) -> Array:
+	rich("").free()
+	var out := []
+	for m in _re.search_all(text):
+		var k := key_of(m.get_string())
+		if not out.has(k):
+			out.append(k)
+	return out
 
 static var _tex := {}
 static var _font := {}
@@ -164,11 +212,12 @@ static func class_color(cls: String) -> Color:
 	return {knight = Color("c0555a"), ranger = Color("86a563"), mage = Color("6f8fd6"), cleric = Color("d6b765")}.get(cls, INK)
 
 static func glossary(text: String) -> String:
-	var out := []
-	for k in KEYWORDS:
-		if text.contains(k):
-			out.append(KEYWORDS[k])
-	return "\n".join(out)
+	return "\n\n".join(keys_in(text).map(func(k): return KEYWORDS[k]))
+
+## The text for a hover box: a heading, what it does, then every keyword explained.
+static func tip(text: String) -> String:
+	var g := glossary(text)
+	return UI.wrap(text + ("\n\n" + g if g != "" else ""), 58)
 
 static func skill_tip(id: String) -> String:
 	var s: Dictionary = Skills.DATA[id]
@@ -186,3 +235,27 @@ static func wrap(t: String, n := 52) -> String:
 			col += w.length() + 1
 		out += "\n"
 	return out.strip_edges()
+
+## A full list of keywords, opened from a button. Closes itself.
+static func keyword_page() -> Control:
+	var veil := ColorRect.new()
+	veil.color = Color(0.05, 0.035, 0.05, 0.98)
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var title := line("What the words mean", 38, GOLD, "title")
+	title.position = Vector2(60, 22)
+	veil.add_child(title)
+	var g := GridContainer.new()
+	g.columns = 2
+	g.position = Vector2(60, 84)
+	g.add_theme_constant_override("h_separation", 40)
+	g.add_theme_constant_override("v_separation", 12)
+	veil.add_child(g)
+	for k in ["Vigor", "Guard", "Shove", "collision", "Sin", "gravestone", "Chain", "Stun", "Shock", "arc", "Wet", "Grit", "Curse", "Hex", "Armour", "Crowned"]:
+		var t := rich(KEYWORDS[k], 18)
+		t.custom_minimum_size = Vector2(560, 0)
+		g.add_child(t)
+	var b := button("Back", veil.queue_free, 22)
+	b.position = Vector2(60, 648)
+	b.size = Vector2(150, 52)
+	veil.add_child(b)
+	return veil

@@ -42,6 +42,9 @@ func _go() -> void:
 	main.refresh()
 	await snap("05_help", 0.6)
 	var v: BattleView = main.root.get_child(0).get_child(0)
+	v.add_child(UI.keyword_page())
+	await snap("05b_words")
+	v.get_child(-1).queue_free()
 	v.show_help()
 	await snap("06_battle", 1.6)
 	for u in E.crew(v.B):
@@ -56,14 +59,27 @@ func _go() -> void:
 	v.click(v.hover)
 	await snap("08_hit", 0.25)
 	await create_timer(1.0).timeout
+	var f: Dictionary = E.foes(v.B)[0]
+	f.sin = 4
+	f.chained = true
+	f.soaked = 2
+	v.hover = Vector2i(f.x, f.y)
+	v.info_key = ""
+	await snap("08b_states")
 	v.end_turn()
 	await snap("09_foes", 0.7)
 	await snap("10_round2", 3.0)
 	R.battle = null
-	for q in [{type = "spoils", gold = 23, crates = 1, kills = 4, best = 12, boss = false}, {type = "relic", n = 3, rare = true}, {type = "draft", ci = 1}, {type = "hex", ci = 0}, {type = "event", id = "vault"}, {type = "camp", left = 2, done = []}, Run.make_shop(R)]:
+	for q in [{type = "spoils", gold = 23, crates = 1, kills = 4, best = 12, boss = false}, {type = "relic", n = 3, rare = true}, {type = "draft", ci = 3}, {type = "hex", ci = 0}, {type = "event", id = "vault"}, {type = "camp", left = 2, done = []}, Run.make_shop(R)]:
 		R.queue = [q]
 		main.refresh()
 		await snap("2_" + q.type)
+		if q.type == "draft":
+			var m := InputEventMouseMotion.new()
+			m.position = Vector2(330, 330)
+			m.global_position = m.position
+			root.push_input(m)
+			await snap("2_draft_tip", 0.6)
 	R.queue = []
 	main.sheet(2)
 	await snap("3_sheet")
