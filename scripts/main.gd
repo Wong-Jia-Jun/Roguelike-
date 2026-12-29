@@ -114,13 +114,14 @@ func hiring(fresh := false) -> void:
 			var h := HBoxContainer.new()
 			h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			d.box.add_child(h)
-			h.add_child(UI.pic("%s_%s" % [c.cls, c.race], 104, 118))
+			h.add_child(UI.figure(c.cls, c.race, 104, 118))
 			var v := VBoxContainer.new()
 			v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			v.add_theme_constant_override("separation", 1)
 			h.add_child(v)
 			v.add_child(UI.line(c.name, 25, UI.class_color(c.cls).lightened(0.25), "title"))
-			v.add_child(UI.line("%s %s, %d HP, Speed %d" % [Data.RACES[c.race].name, Data.CLASSES[c.cls].name, c.hp, Run.speed_of(c)], 16))
+			v.add_child(UI.line("%s %s" % [Data.RACES[c.race].name, Data.CLASSES[c.cls].name], 16))
+			v.add_child(UI.line("%d HP, Speed %d" % [c.hp, Run.speed_of(c)], 16))
 			var t := UI.label(Data.RACES[c.race].text, 15, UI.DIM)
 			t.custom_minimum_size.x = 166
 			v.add_child(t)
@@ -174,7 +175,7 @@ func _frame(s: Control) -> void:
 		var hb := HBoxContainer.new()
 		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		d.box.add_child(hb)
-		hb.add_child(UI.pic("%s_%s" % [c.cls, c.race], 72, 82))
+		hb.add_child(UI.figure(c.cls, c.race, 72, 82))
 		var v := VBoxContainer.new()
 		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		v.add_theme_constant_override("separation", 2)
@@ -192,7 +193,7 @@ func sheet(ci: int) -> void:
 	veil.color = Color(0.03, 0.02, 0.03, 0.86)
 	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(veil)
-	_put(veil, UI.pic("%s_%s" % [c.cls, c.race], 270, 300), 30, 130)
+	_put(veil, UI.figure(c.cls, c.race, 270, 300), 30, 130)
 	var who := UI.label("%s\n%s %s, level %d" % [c.name, Data.RACES[c.race].name, Data.CLASSES[c.cls].name, c.level], 24, UI.class_color(c.cls).lightened(0.25), "title", true)
 	_put(veil, who, 30, 420, 270, 60)
 	_put(veil, UI.label("%s\n%s" % [Data.CLASSES[c.cls].text, Data.RACES[c.race].text], 17, UI.DIM, "body", true), 40, 498, 250, 80)
@@ -279,9 +280,9 @@ func map_screen() -> void:
 					refresh())
 				_put(s, UI.label(names[n.type], 18, Color("3a2027"), "bold", true), p.x - 85, p.y + z / 2 - 2, 170, 24)
 			if l == at_l and i == R.at[1]:
-				_put(s, UI.pic("coffin", 84, 92), p.x - 42, p.y - 64)
+				_put(s, UI.figure("coffin", "", 84, 92), p.x - 42, p.y - 64)
 	if at_l < 0:
-		_put(s, UI.pic("coffin", 84, 92), 46, 250)
+		_put(s, UI.figure("coffin", "", 84, 92), 46, 250)
 	_put(s, UI.label("\"%s\"" % R.bark, 21, Color("4a2a30"), "body", true), 240, 556, 800, 30)
 	_put(s, UI.label("Choose where to carry him next", 30, Color("3a2027"), "title", true), 240, 70, 800, 40)
 	_frame(s)
@@ -349,7 +350,7 @@ func _q_relic(q: Dictionary) -> void:
 func _q_draft(q: Dictionary) -> void:
 	var c: Dictionary = R.crew[q.ci]
 	var s := _clear("bg_%d" % R.region, 0.55)
-	_put(s, UI.pic("%s_%s" % [c.cls, c.race], 190, 206), 10, 190)
+	_put(s, UI.figure(c.cls, c.race, 190, 206), 10, 190)
 	_headline(s, "%s has learned something" % c.name, "Pick one skill. It also gives 1 max HP.", 62)
 	var n: int = q.picks.size()
 	var w := minf(272, 1050.0 / n - 14)
@@ -391,7 +392,7 @@ func _q_hex(q: Dictionary) -> void:
 	var c: Dictionary = R.crew[q.ci]
 	var s := _clear("bg_%d" % R.region, 0.6)
 	_headline(s, "%s is changing" % c.name, "The curse has filled up. Choose what it does. %s" % ("One more after this and the crypt keeps them." if c.hexes.size() == 1 else "This is permanent."), 62)
-	_put(s, UI.pic("%s_%s" % [c.cls, c.race], 270, 300), 130, 230).modulate = Color(0.78, 0.6, 1.0)
+	_put(s, UI.figure(c.cls, c.race, 270, 300), 130, 230).modulate = Color(0.78, 0.6, 1.0)
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 20)
 	_put(s, h, 450, 230)
@@ -409,7 +410,7 @@ func _q_taken(q: Dictionary) -> void:
 	var c: Dictionary = R.crew[q.ci]
 	var s := _clear("bg_%d" % R.region, 0.6)
 	_headline(s, "%s sets down their corner of the coffin" % c.name, "They say they can hear their name being called, further in. They sound happy about it. Nobody can make them stay.", 180)
-	_put(s, UI.pic("%s_%s" % [c.cls, c.race], 180, 200), 550, 310).modulate = Color(0.5, 0.4, 0.7, 0.8)
+	_put(s, UI.figure(c.cls, c.race, 180, 200), 550, 310).modulate = Color(0.5, 0.4, 0.7, 0.8)
 	_put(s, UI.button("Walk on without them", _next, 22), 500, 530, 280, 56)
 	_frame(s)
 
@@ -511,7 +512,7 @@ func ending() -> void:
 	for c in R.crew:
 		var v := VBoxContainer.new()
 		v.custom_minimum_size.x = 195
-		var p := UI.pic("%s_%s" % [c.cls, c.race], 150, 160)
+		var p := UI.figure(c.cls, c.race, 150, 160)
 		if c.gone: p.modulate = Color(0.3, 0.25, 0.4)
 		v.add_child(p)
 		v.add_child(UI.label("%s, level %d" % [c.name, c.level], 19, UI.class_color(c.cls).lightened(0.25), "bold", true))

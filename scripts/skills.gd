@@ -128,7 +128,7 @@ static func use(id: String, B: Dictionary, u: Dictionary, x: int, y: int, t) -> 
 				u.y += d[1]
 				n += 1
 			if n:
-				E.fx(B, {t = "move", id = u.id, x = u.x, y = u.y})
+				E.fx(B, {t = "move", how = "dash", id = u.id, x = u.x, y = u.y})
 				E.grab(B, u)
 			var o = E.unit_at(B, u.x + d[0], u.y + d[1])
 			if o != null and not E.is_friend(o):
@@ -171,7 +171,7 @@ static func use(id: String, B: Dictionary, u: Dictionary, x: int, y: int, t) -> 
 			if E.tile(B, u.x, u.y) == "pit":
 				u.x -= d[0]
 				u.y -= d[1]
-			E.fx(B, {t = "move", id = u.id, x = u.x, y = u.y})
+			E.fx(B, {t = "move", how = "leap", id = u.id, x = u.x, y = u.y})
 			E.grab(B, u)
 			if t != null:
 				E.chain_up(B, t)
@@ -198,7 +198,7 @@ static func use(id: String, B: Dictionary, u: Dictionary, x: int, y: int, t) -> 
 			for i in range(1, 9):
 				var f = E.unit_at(B, u.x + d[0] * i, u.y + d[1] * i)
 				if f != null and f.side == "foe":
-					E.fx(B, {t = "zap", a = u.id, b = f.id})
+					E.fx(B, {t = "zap", a = u.id, b = f.id, sky = true})
 					E.damage(B, f, 3, {src = u, tag = "shock"})
 		"totem":
 			E.spawn(B, "prop", "totem", x, y, {hp = 3, max = 3, owner = u.id, name = "Storm Totem", speed = u.speed})
@@ -208,7 +208,7 @@ static func use(id: String, B: Dictionary, u: Dictionary, x: int, y: int, t) -> 
 			E.damage(B, t, 1)
 		"drown":
 			for f in E.foes(B).filter(func(q): return E.is_wet(B, q)):
-				E.fx(B, {t = "zap", a = u.id, b = f.id})
+				E.fx(B, {t = "zap", a = u.id, b = f.id, sky = true})
 				E.damage(B, f, 6, {src = u, tag = "shock"})
 		"jolt":
 			var q = E.fallen_at(B, x, y)
@@ -224,7 +224,7 @@ static func use(id: String, B: Dictionary, u: Dictionary, x: int, y: int, t) -> 
 		"puddlewalk":
 			u.x = x
 			u.y = y
-			E.fx(B, {t = "move", id = u.id, x = x, y = y})
+			E.fx(B, {t = "move", how = "splash", id = u.id, x = x, y = y})
 			E.grab(B, u)
 			for f in E.foes_near(B, u, 1):
 				if E.alive(f):

@@ -54,9 +54,7 @@ static func plan(B: Dictionary, e: Dictionary, for_round: int) -> bool:
 					far = s
 					best = c
 			if best[0] != e.x or best[1] != e.y:
-				e.x = best[0]
-				e.y = best[1]
-				E.fx(B, {t = "move", id = e.id, x = e.x, y = e.y})
+				E.walk(B, e, 2, best[0], best[1])
 			e.intent = {p = "special", dmg = 0, label = "Hatches a Ghoul", what = "ghoul", n = 1}
 			return true
 		"sexton":
@@ -107,10 +105,11 @@ static func special(B: Dictionary, e: Dictionary, it: Dictionary) -> void:
 		for u in E.crew(B):
 			E.pull(B, u, {x = e.x, y = clampi(u.y, e.y, e.y + 1), size = 1, id = e.id}, 2, e)
 		var near := E.live(B).filter(func(u): return u.id != e.id and E.dist(u, e) <= 1)
-		E.fx(B, {t = "attack", id = e.id, cells = near.map(func(u): return [u.x, u.y])})
+		E.fx(B, {t = "attack", id = e.id, p = "kneel", cells = near.map(func(u): return [u.x, u.y])})
 		for u in near:
 			E.damage(B, u, it.dmg, {foe = e, tag = "foe"})
 		return
+	E.fx(B, {t = "attack", id = e.id, p = "call", cells = []})
 	for i in it.n:
 		if E.foes(B).size() >= 9:
 			break
@@ -132,7 +131,7 @@ static func after(B: Dictionary, e: Dictionary, _it: Dictionary, hit: Array) -> 
 
 static func on_death(B: Dictionary, t: Dictionary, c: Dictionary) -> void:
 	if t.kind == "bloater":
-		E.fx(B, {t = "attack", id = t.id, cells = E.plus(t.x, t.y)})
+		E.fx(B, {t = "attack", id = t.id, p = "pop", cells = E.plus(t.x, t.y)})
 		for u in E.live(B):
 			if u.id != t.id and E.dist(u, t) <= 1:
 				E.damage(B, u, 3, {src = c.src if not E.is_friend(u) else null, tag = "burst"})

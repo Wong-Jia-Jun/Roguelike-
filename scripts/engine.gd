@@ -358,7 +358,7 @@ static func shove(B: Dictionary, u: Dictionary, dx: int, dy: int, n: int, src, s
 		u.x = nx
 		u.y = ny
 		moved += 1
-		fx(B, {t = "move", id = u.id, x = nx, y = ny})
+		fx(B, {t = "move", how = "shove", id = u.id, x = nx, y = ny})
 	if moved > 0 and alive(u):
 		trigger(B, "shoved", {t = u, n = moved, src = src})
 	return moved
@@ -397,7 +397,7 @@ static func shock(B: Dictionary, t: Dictionary, n: int, src) -> int:
 	var forked := crew_has(B, "forked")
 	for i in list.size():
 		var from: int = list[i - 1].id if i > 0 else (src.id if src != null else list[i].id)
-		fx(B, {t = "zap", a = from, b = list[i].id})
+		fx(B, {t = "zap", a = from, b = list[i].id, arc = i > 0})
 		damage(B, list[i], c.n + (i if forked else 0), {src = src, tag = "shock"})
 	trigger(B, "shocked", {list = list, src = src})
 	return list.size()
@@ -430,7 +430,8 @@ static func nearest_free(B: Dictionary, x: int, y: int) -> Array:
 	return []
 
 # ---------- movement
-static func reach(B: Dictionary, u: Dictionary, pts: int) -> Array:
+## `came` is filled with the tile each tile was reached from, for route().
+static func reach(B: Dictionary, u: Dictionary, pts: int, came := {}) -> Array:
 	var seen := {u.y * W + u.x: true}
 	var q := [[u.x, u.y, 0]]
 	var out := [[u.x, u.y, 0]]
@@ -453,20 +454,36 @@ static func reach(B: Dictionary, u: Dictionary, pts: int) -> Array:
 			if o != null and not u.fly and not pass_through and o.side != u.side:
 				continue
 			seen[k] = true
+			came[k] = c[1] * W + c[0]
 			q.append([nx, ny, c[2] + 1])
 			if o == null and not solid:
 				out.append([nx, ny, c[2] + 1])
 	return out
+
+## The tiles walked through to get to (x, y), for the screen to show.
+static func route(B: Dictionary, u: Dictionary, pts: int, x: int, y: int) -> Array:
+	var came := {}
+	reach(B, u, pts, came)
+	var out := []
+	var k := y * W + x
+	while came.has(k):
+		out.push_front([k % W, k / W])
+		k = came[k]
+	return out
+
+static func walk(B: Dictionary, u: Dictionary, pts: int, x: int, y: int) -> void:
+	var path := route(B, u, pts, x, y) if B.fx != null else []
+	u.x = x
+	u.y = y
+	fx(B, {t = "move", how = "walk", id = u.id, x = x, y = y, path = path})
 
 static func move_crew(B: Dictionary, u: Dictionary, x: int, y: int) -> bool:
 	if not alive(u) or u.moved:
 		return false
 	for c in reach(B, u, u.move):
 		if c[0] == x and c[1] == y:
-			u.x = x
-			u.y = y
+			walk(B, u, u.move, x, y)
 			u.moved = true
-			fx(B, {t = "move", id = u.id, x = x, y = y})
 			grab(B, u)
 			return true
 	return false
@@ -567,7 +584,9 @@ static func use_skill(B: Dictionary, u: Dictionary, id: String, x: int, y: int, 
 			return false
 		u.vigor -= s.cost
 		u.used.append(id)
-	fx(B, {t = "skill", id = u.id, s = s.name, x = x, y = y})
+	if B.fx != null:
+		var o = unit_at(B, x, y)
+		fx(B, {t = "skill", id = u.id, skill = id, x = x, y = y, at = o.id if o != null else -1, chained = foes(B).filter(func(f): return f.chained).map(func(f): return f.id)})
 	Skills.use(id, B, u, x, y, unit_at(B, x, y))
 	trigger(B, "skill", {u = u, id = id, x = x, y = y, free = is_free})
 	check(B)
@@ -670,9 +689,7 @@ static func plan(B: Dictionary, e: Dictionary, for_round: int) -> void:
 	if best.is_empty():
 		return
 	if best.c[0] != e.x or best.c[1] != e.y:
-		e.x = best.c[0]
-		e.y = best.c[1]
-		fx(B, {t = "move", id = e.id, x = e.x, y = e.y})
+		walk(B, e, Foes.DATA[e.kind].move, best.c[0], best.c[1])
 	e.intent = best.o
 
 static func act(B: Dictionary, e: Dictionary) -> void:
@@ -695,8 +712,8 @@ static func act(B: Dictionary, e: Dictionary) -> void:
 		var c: Array = a.path[-1]
 		e.x = c[0]
 		e.y = c[1]
-		fx(B, {t = "move", id = e.id, x = e.x, y = e.y})
-	fx(B, {t = "attack", id = e.id, cells = a.hit})
+		fx(B, {t = "move", how = "dash", id = e.id, x = e.x, y = e.y})
+	fx(B, {t = "attack", id = e.id, p = it.p, cells = a.hit, path = a.path})
 	var d: Dictionary = Foes.DATA[e.kind]
 	for t in units_in(B, a.hit):
 		if t.id == e.id:

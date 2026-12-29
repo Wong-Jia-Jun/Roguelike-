@@ -16,7 +16,6 @@ var tiles := []        # tiles as currently shown
 var queue := []
 var wait := 0.0
 var floats := []
-var beams := []
 var clock := 0.0
 var sel := -1
 var skill := ""
@@ -42,6 +41,8 @@ var shown_round := 1
 var over_id := -1      # unit whose portrait is under the mouse
 var ended := false
 var fast := false
+var fx := BattleFx.new()
+static var pace := 1.0  # tests raise this so they do not sit through every animation
 
 func setup(run: Dictionary) -> void:
 	R = run
@@ -67,7 +68,8 @@ func _ready() -> void:
 		show_help()
 
 func _shown(u: Dictionary) -> Dictionary:
-	return {pos = at(u.x, u.y, u.size), hp = u.hp, guard = u.guard, alpha = 0.35 if u.down else 1.0, flash = 0.0, hop = 0.0, lunge = Vector2.ZERO, gone = u.down, u = u}
+	return {pos = at(u.x, u.y, u.size), hp = u.hp, guard = u.guard, alpha = 0.35 if u.down else 1.0, flash = 0.0, hop = 0.0, lunge = Vector2.ZERO, gone = u.down, u = u,
+		face = -1.0 if u.side == "foe" else 1.0, look = -1.0 if u.side == "foe" else 1.0, path = [], how = "", step = 0.0, stride = 0.0, act = "", act_t = 0.0, hurt = 0.0, rise = 1.0, fall = 1.0 if u.down else 0.0, leap = {}, sink = 0.0}
 
 func say_banner(s: String) -> void:
 	banner = s
@@ -291,27 +293,36 @@ func _unhandled_key_input(e: InputEvent) -> void:
 
 # ---------- playback
 func _process(dt: float) -> void:
+	dt *= pace
 	clock += dt
 	banner_t = maxf(0, banner_t - dt)
+	dt *= 1.9 if fast else 1.0
+	fx.tick(dt)
+	var jolt := Vector2(randf_range(-1, 1), randf_range(-1, 1)) * minf(fx.shake, 14.0) * 0.55
+	position = jolt
+	hud.position = -jolt
 	for id in V:
 		var v: Dictionary = V[id]
-		if v.has("to"):
-			v.pos = v.pos.move_toward(v.to, dt * (1400 if fast else 760))
-			if v.pos == v.to:
-				v.erase("to")
+		_travel(v, dt)
+		v.look = move_toward(v.look, v.face, dt * 11)
+		v.hurt = maxf(0, v.hurt - dt * 3.2)
+		v.rise = minf(1, v.rise + dt * 4.5)
+		if v.act != "":
+			v.act_t += dt
+			if v.act_t >= Rig.ACTS[v.act][0]:
+				v.act = ""
 		v.flash = maxf(0, v.flash - dt * 4)
 		v.hop = maxf(0, v.hop - dt * 4)
 		v.lunge = v.lunge.lerp(Vector2.ZERO, minf(1, dt * 9))
 		if v.gone:
-			v.alpha = maxf(0.32 if v.u.side == "crew" else 0.0, v.alpha - dt * 3)
+			v.fall = minf(1, v.fall + dt * 2.6)
+			if v.u.side != "crew":
+				v.alpha = maxf(0.0, v.alpha - dt * 2.4)
 	for f in floats:
 		f.t += dt
 	floats = floats.filter(func(f): return f.t < 1.1)
-	for b in beams:
-		b.t += dt
-	beams = beams.filter(func(b): return b.t < 0.28)
 	if wait > 0:
-		wait -= dt * (2.2 if fast else 1.0)
+		wait -= dt
 	while wait <= 0 and not queue.is_empty():
 		wait = _play(queue.pop_front())
 		if queue.is_empty():
@@ -328,6 +339,7 @@ func _process(dt: float) -> void:
 	queue_redraw()
 
 func _settle() -> void:
+	_face_up()
 	tiles = B.tiles.duplicate()
 	line = E.upcoming(B)
 	for u in B.units:
@@ -348,21 +360,26 @@ func _play(e: Dictionary) -> float:
 	match e.t:
 		"move":
 			if v == null: return 0.0
-			var to := at(e.x, e.y, v.u.size)
-			var far: float = v.pos.distance_to(to)
-			v.to = to
-			Sfx.play("move")
-			return minf(0.32, far / 760.0) + 0.03
+			return _go(v, e)
 		"fall":
 			if v == null: return 0.0
-			v.to = at(e.x, e.y) + Vector2(0, 26)
+			v.path = [at(e.x, e.y)]
+			v.how = "shove"
+			v.sink = 0.01
 			_float(e.id, "Into the pit!", UI.GOLD)
-			return 0.3
+			fx.after(0.3, func(): fx.dust(at(e.x, e.y), 9); fx.shake = 6)
+			return 0.42
 		"dmg":
 			if v == null: return 0.0
 			v.hp = e.hp
 			v.guard = e.guard
 			v.flash = 1.0
+			if e.n or v.u.side != "foe":
+				v.hurt = 1.0 if e.n else 0.4
+				if e.n:
+					Moves.wound(fx, v.u, chest(e.id), e.tag, e.n >= 6)
+				else:
+					fx.burst(chest(e.id), UI.TEAL, 7, 150, {kind = "spark", size = 3.0, life = 0.3})
 			if e.blocked: _float(e.id, "Guard %d" % e.blocked, UI.TEAL, 19)
 			if e.n: _float(e.id, "-%d" % e.n, {sin = UI.PURPLE, shock = Color("f7e27a"), chain = Color("c9ccd6")}.get(e.tag, UI.RED), 28 if e.n < 10 else 40)
 			Sfx.play("hurt" if E.is_friend(v.u) else {sin = "sin", chain = "chain", shock = "zap"}.get(e.tag, "hit"))
@@ -372,19 +389,31 @@ func _play(e: Dictionary) -> float:
 		"die":
 			if v == null: return 0.0
 			v.gone = true
+			v.act = ""
+			var where: Vector2 = v.pos
+			if v.u.side != "crew" and v.sink == 0.0:
+				if v.u.side == "foe":
+					fx.after(0.16, func(): fx.burst(where - Vector2(0, 20), Color("4a4050"), 9, 80, {kind = "puff", size = 11.0, life = 0.7, up = 40.0}))
+					fx.bit(where - Vector2(0, 40), Color.WHITE, {tex = "fx_skull", size = 13.0, life = 1.0, v = Vector2(0, -85), delay = 0.2})
+				else:
+					fx.burst(where - Vector2(0, 34), Color("8d8b84"), 10, 190, {tex = "fx_shard", size = 9.0, life = 0.6, up = 90.0, g = 560.0, floor = where.y + 14})
+				if v.u.size > 1:
+					fx.shake = 18
 			Sfx.play("die")
 			if v.u.side == "crew": _float(e.id, "%s falls" % v.u.name, UI.RED)
-			return 0.2
+			return 0.3
 		"heal":
 			if v == null: return 0.0
 			v.hp = e.hp
 			_float(e.id, "+%d" % e.n, UI.GREEN)
+			fx.burst(foot(e.id), UI.GREEN, 7, 40, {size = 3.5, life = 0.7, up = 90.0})
 			Sfx.play("heal")
 			return 0.1
 		"guard":
 			if v == null: return 0.0
 			v.guard = e.guard
 			_float(e.id, "Guard +%d" % e.n, UI.TEAL, 19)
+			fx.ring(foot(e.id), 44, UI.TEAL, 0.35, {w = 4.0})
 			Sfx.play("guard")
 			return 0.05
 		"say":
@@ -396,34 +425,46 @@ func _play(e: Dictionary) -> float:
 			V[e.u.id].pos = at(e.u.x, e.u.y, e.u.size)
 			V[e.u.id].gone = false
 			V[e.u.id].alpha = 1.0
-			V[e.u.id].hop = 1.0
-			return 0.12
+			V[e.u.id].fall = 0.0
+			V[e.u.id].rise = 0.05
+			fx.dust(V[e.u.id].pos, 8)
+			if e.u.side == "foe":
+				fx.burst(V[e.u.id].pos, Color("7d5a3c"), 6, 110, {tex = "fx_dirt", size = 8.0, life = 0.55, up = 150.0, g = 620.0, floor = V[e.u.id].pos.y + 14})
+			return 0.26
 		"bump":
-			if v: v.hop = 1.0
+			if v:
+				v.hop = 0.6
+				fx.burst(chest(e.id), UI.BONE, 7, 180, {kind = "spark", size = 3.5, life = 0.28})
+				fx.dust(foot(e.id), 5)
+				fx.shake = maxf(fx.shake, 6)
 			Sfx.play("bump")
-			return 0.05
+			return 0.1
 		"zap":
 			if V.has(e.a) and V.has(e.b):
-				beams.append({a = V[e.a].pos + Vector2(0, -46), b = V[e.b].pos + Vector2(0, -40), t = 0.0, c = Color("fbf0a0"), jag = 11.0})
+				var to := chest(e.b)
+				fx.bolt(to - Vector2(randf_range(-40, 40), 430) if e.get("sky", false) else (chest(e.a) if e.get("arc", false) else tip(e.a)), to, Color("fbf0a0"), 0.32, 6.0)
+				fx.shake = maxf(fx.shake, 4)
 			Sfx.play("zap")
-			return 0.06
+			return 0.09
 		"chain":
 			if V.has(e.a) and V.has(e.b):
-				beams.append({a = V[e.a].pos + Vector2(0, -36), b = V[e.b].pos + Vector2(0, -36), t = 0.0, c = Color("c9ccd6"), jag = 3.0})
-			return 0.03
+				var ends := [e.a, e.b]
+				fx.tie(func(): return chest(ends[0]), func(): return chest(ends[1]), 0.4)
+			return 0.05
 		"attack":
-			if v and not e.cells.is_empty():
-				var c: Array = e.cells[0]
-				v.lunge = (at(c[0], c[1]) - v.pos).limit_length(34)
-			return 0.2
+			if v == null: return 0.0
+			if v.u.kind in ["ghoul", "bat", "monk", "revenant", "executioner"] and not e.cells.is_empty():
+				var to := at(e.cells[0][0], e.cells[0][1])
+				fx.after(Rig.ACTS[Moves.FOE_POSE[v.u.kind]][1] - 0.06, func(): v.lunge = (to - v.pos).limit_length(40))
+			return Moves.attack(self, e)
 		"skill":
-			if v:
-				v.hop = 0.7
-				v.lunge = (at(e.x, e.y) - v.pos).limit_length(22)
-			return 0.08
+			if v == null: return 0.0
+			return Moves.skill(self, e)
 		"tile":
 			tiles[e.y * E.W + e.x] = e.to
-			if e.to == "water": Sfx.play("water")
+			if e.to == "water":
+				Sfx.play("water")
+				fx.splash(at(e.x, e.y), 4)
 			return 0.02
 		"turn":
 			line = e.line
@@ -443,6 +484,134 @@ func _play(e: Dictionary) -> float:
 			return 0.1
 	return 0.0
 
+# ---------- where things are, for effects
+func foot(id: int) -> Vector2:
+	return V[id].pos + V[id].lunge if V.has(id) else Vector2.ZERO
+
+func chest(id: int) -> Vector2:
+	return foot(id) - Vector2(0, 0 if not V.has(id) else (110 if V[id].u.size > 1 else 36))
+
+## The business end of whatever they are holding.
+func tip(id: int) -> Vector2:
+	if not V.has(id):
+		return Vector2.ZERO
+	var u: Dictionary = V[id].u
+	var d: Vector2 = {"mage": Vector2(30, -60), "ranger": Vector2(36, -20), "cleric": Vector2(34, -48), "knight": Vector2(28, -42), "archer": Vector2(36, -26), "gaoler": Vector2(38, -22), "totem": Vector2(0, -66), "king": Vector2(92, -180)}.get(u.cls if u.side == "crew" else u.kind, Vector2(20, -36))
+	return foot(id) + Vector2(d.x * signf(V[id].face), d.y)
+
+func on_cell(c: Array) -> int:
+	for id in V:
+		if not V[id].gone and V[id].pos.distance_to(at(c[0], c[1], V[id].u.size)) < 30:
+			return id
+	return -1
+
+func turn_to(v: Dictionary, p: Vector2) -> void:
+	if absf(p.x - v.pos.x) > 6 and v.u.side != "prop" and v.u.side != "coffin":
+		v.face = signf(p.x - v.pos.x)
+
+## Starts an action facing p. Returns when it lands.
+func perform(id: int, act: String, p: Vector2) -> float:
+	var v: Dictionary = V[id]
+	turn_to(v, p)
+	v.look = v.face
+	v.act = act
+	v.act_t = 0.0
+	return Rig.ACTS[act][1]
+
+## Between turns everyone watches whoever matters to them.
+func _face_up() -> void:
+	for id in V:
+		var v: Dictionary = V[id]
+		if v.gone or not E.alive(v.u):
+			continue
+		var o = null
+		if v.u.side == "foe" and v.u.intent != null:
+			var hit: Array = E.aim(B, v.u, v.u.intent, v.u.x, v.u.y).hit
+			if not hit.is_empty():
+				turn_to(v, at(hit[0][0], hit[0][1]))
+		elif v.u.side == "crew":
+			o = Skills.nearest_foe(B, v.u)
+			if o != null:
+				turn_to(v, at(o.x, o.y, o.size))
+
+## Sets a figure moving. Returns how long it will take.
+func _go(v: Dictionary, e: Dictionary) -> float:
+	var to := at(e.x, e.y, v.u.size)
+	var how: String = e.get("how", "shove")
+	v.how = how
+	match how:
+		"walk":
+			v.path = e.path.map(func(c): return at(c[0], c[1], v.u.size))
+			if v.path.is_empty():
+				v.path = [to]
+			return v.path.size() * WALK + 0.03
+		"leap":
+			turn_to(v, to)
+			fx.dust(v.pos, 6)
+			v.leap = {a = v.pos, b = to, t = 0.0, d = 0.34}
+			Sfx.play("move")
+			return 0.36
+		"splash":
+			v.pos = to
+			v.rise = 0.05
+			fx.splash(to, 14)
+			Sfx.play("water")
+			return 0.25
+	v.path = [to]
+	var far: float = v.pos.distance_to(to)
+	if how == "dash":
+		turn_to(v, to)
+		v.look = v.face
+		v.act = "dash"
+		v.act_t = 0.0
+	else:
+		v.hurt = maxf(v.hurt, 0.5)
+	Sfx.play("move")
+	return minf(0.4, far / (950.0 if how == "dash" else 620.0)) + 0.02
+
+const WALK := 0.17 # seconds per tile
+
+func _travel(v: Dictionary, dt: float) -> void:
+	if not v.leap.is_empty():
+		v.leap.t += dt
+		var k := clampf(v.leap.t / v.leap.d, 0, 1)
+		v.pos = v.leap.a.lerp(v.leap.b, k)
+		v.hop = sin(k * PI) * 4.5
+		if k >= 1:
+			v.leap = {}
+			fx.dust(v.pos, 7)
+		return
+	if v.sink > 0 and v.path.is_empty():
+		v.sink = minf(1, v.sink + dt * 3.4)
+	if v.path.is_empty():
+		v.stride = maxf(0, v.stride - dt * 7)
+		return
+	var speed: float = {"walk": 62.6 / WALK, "dash": 950.0}.get(v.how, 620.0)
+	var left := speed * dt
+	while left > 0 and not v.path.is_empty():
+		var goal: Vector2 = v.path[0]
+		if v.how == "walk":
+			turn_to(v, goal)
+		var d := minf(left, v.pos.distance_to(goal))
+		v.pos = v.pos.move_toward(goal, left)
+		left -= d
+		if v.how == "walk":
+			var was: float = v.step
+			v.step += d / 62.6
+			v.stride = minf(1, v.stride + dt * 12)
+			if int(was * 2) != int(v.step * 2) and not v.u.fly:
+				var c := cell_at(v.pos)
+				if E.inb(c.x, c.y) and tiles[c.y * E.W + c.x] == "water":
+					fx.splash(v.pos + Vector2(0, 6), 3)
+				else:
+					fx.dust(v.pos + Vector2(0, 10), 2)
+				Sfx.play("step")
+		elif randf() < dt * 40:
+			fx.dust(v.pos + Vector2(0, 10), 1)
+		if v.pos.distance_to(goal) < 0.5:
+			v.pos = goal
+			v.path.pop_front()
+
 # ---------- previews
 func _preview() -> void:
 	if busy():
@@ -455,6 +624,7 @@ func _preview() -> void:
 	pv = {}
 	if skill == "" or not targets.any(func(t): return t[0] == hover.x and t[1] == hover.y):
 		return
+	turn_to(V[sel], at(hover.x, hover.y))
 	var C := E.clone(B)
 	E.use_skill(C, E.by_id(C, sel), skill, hover.x, hover.y)
 	var d := {}
@@ -510,7 +680,7 @@ func _draw() -> void:
 	var idle := not busy()
 	var u = unit(sel) if sel >= 0 else null
 	# foe intents
-	if queue.is_empty() and B.over == "":
+	if idle and B.over == "":
 		var hv = E.unit_at(B, hover.x, hover.y)
 		var hot := {}
 		for f in E.foes(B):
@@ -555,6 +725,7 @@ func _draw() -> void:
 		var p := diamond(hover.x, hover.y, 0.98)
 		p.append(p[0])
 		draw_polyline(p, UI.BONE, 2, true)
+	fx.draw_under(self)
 	# everything standing, back to front
 	var things := []
 	for y in E.H:
@@ -580,15 +751,16 @@ func _draw() -> void:
 	for id in V:
 		if not V[id].gone and V[id].alpha > 0.5:
 			_plate(id, idle)
-	for b in beams:
-		var pts := PackedVector2Array()
-		for i in 9:
-			var q: Vector2 = b.a.lerp(b.b, i / 8.0)
-			if i > 0 and i < 8:
-				q += Vector2(randf_range(-1, 1), randf_range(-1, 1)) * b.jag
-			pts.append(q)
-		draw_polyline(pts, UI.INK, 9, true)
-		draw_polyline(pts, b.c, 4, true)
+	if idle and turn_id >= 0 and V.has(turn_id):
+		# whose turn it is
+		var q: Vector2 = V[turn_id].pos + Vector2(0, -106 - absf(sin(clock * 3.2)) * 9)
+		draw_colored_polygon(PackedVector2Array([q + Vector2(-13, -13), q + Vector2(13, -13), q + Vector2(0, 7)]), UI.INK)
+		draw_colored_polygon(PackedVector2Array([q + Vector2(-8, -10), q + Vector2(8, -10), q + Vector2(0, 2)]), UI.GOLD)
+	fx.draw_over(self)
+	for i in 14:
+		# dust hanging in the candlelight
+		var m := Vector2(fposmod(i * 137.0 + clock * (7 + i % 5), 1240), 90 + fposmod(i * 71.0 - clock * (5 + i % 4), 440))
+		draw_circle(m, 1.6 + i % 3 * 0.5, Color(1, 0.86, 0.6, 0.16 + 0.12 * sin(clock * 1.3 + i * 2.0)))
 	for f in floats:
 		if f.t < 0 or f.t < 1.1:
 			var a := clampf(2.2 - maxf(0, f.t) * 2, 0, 1)
@@ -601,28 +773,65 @@ func _unit(id: int) -> void:
 	var u: Dictionary = v.u
 	var big: bool = u.size > 1
 	var p: Vector2 = v.pos + v.lunge
-	var breathe := sin(clock * 2.4 + id * 1.7) * 1.6
 	var h := 262.0 if big else 112.0
 	if u.elite: h = 134
 	if u.kind == "coffin": h = 116
 	if u.kind in ["stone", "totem"]: h = 104
 	draw_set_transform(v.pos + Vector2(0, 6), 0, Vector2(1, 0.45))
-	draw_circle(Vector2.ZERO, 78 if big else 34, Color(0, 0, 0, 0.42 * v.alpha))
+	draw_circle(Vector2.ZERO, (78.0 if big else 34.0) * (1.0 - v.sink) * clampf(1.0 - v.hop * 0.08, 0.5, 1.0), Color(0, 0, 0, 0.42 * v.alpha))
 	draw_set_transform(Vector2.ZERO)
 	var fly := -16.0 + sin(clock * 3 + id) * 5 if u.fly else 0.0
 	var name: String = u.kind
 	if u.side == "crew": name = "%s_%s" % [u.cls, u.race]
 	var mod := Color(1, 1, 1, v.alpha)
-	if v.flash > 0: mod = Color(1 + v.flash * 1.2, 1 - v.flash * 0.5, 1 - v.flash * 0.5, v.alpha)
+	if v.flash > 0: mod = Color(1 + v.flash * 0.7, 1 - v.flash * 0.3, 1 - v.flash * 0.35, v.alpha)
 	elif u.stun: mod = Color(0.62, 0.62, 0.78, v.alpha)
 	elif u.elite: mod = Color(1.12, 0.86, 0.8, v.alpha)
 	var foot := p + Vector2(0, 14 + fly - v.hop * 14)
 	if u.kind == "bat": foot.y += 34
-	if u.side in ["coffin", "prop"]: breathe = 0
+	var c := cell_at(v.pos)
+	if not u.fly and not big and v.sink == 0 and E.inb(c.x, c.y) and tiles[c.y * E.W + c.x] == "water":
+		# ripples round anyone standing in it
+		for i in 2:
+			var k := fposmod(clock * 0.6 + i * 0.5 + id * 0.23, 1.0)
+			var pts := PackedVector2Array()
+			for j in 25:
+				pts.append(v.pos + Vector2(cos(j * TAU / 24) * (24 + k * 26), 8 + sin(j * TAU / 24) * (11 + k * 12)))
+			draw_polyline(pts, Color(Color("a9d6c4"), 0.55 * (1 - k)), 2, true)
 	if v.gone and u.side == "crew":
-		mod = Color(0.45, 0.4, 0.5, 0.55)
-		h = 84
-	_sprite(name, foot + Vector2(0, 26 if big else 0), h + breathe, mod, u.side == "foe", 0.94 if big else 0.885)
+		mod = mod.lerp(Color(0.5, 0.45, 0.55, 0.8), v.fall)
+	var kind: String = u.cls if u.side == "crew" else u.kind
+	if Rig.has(kind):
+		var pose := Rig.idle(kind, clock * (0.35 if v.gone or u.stun else 1.0), id)
+		if v.stride > 0:
+			Rig.walk(pose, kind, v.step, v.stride)
+		if v.act != "":
+			Rig.act(pose, kind, v.act, v.act_t)
+		if v.hurt > 0:
+			Rig.hurt(pose, v.hurt)
+		if u.stun or v.gone:
+			pose.shut = true
+		pose.root.sy *= v.rise
+		if v.fall > 0:
+			var k := ease(v.fall, 2.0)
+			if u.side == "crew":
+				pose.root.rot -= 1.5 * k
+				foot.y += 4 * k
+			elif u.side == "foe":
+				pose.root.rot -= 0.9 * k
+				pose.root.sy *= 1.0 - 0.35 * k
+		if v.sink > 0:
+			h *= 1.0 - 0.75 * v.sink
+			foot.y += 30 * v.sink
+			pose.root.rot += v.sink * 2.4
+			mod.a *= 1.0 - v.sink
+		Rig.draw(self, kind, u.race, foot + Vector2(0, 26 if big else 0), h, v.look, pose, mod)
+	else:
+		_sprite(name, foot, h, mod, u.side == "foe")
+	if u.stun and not v.gone:
+		for i in 3:
+			var a := clock * 3.2 + i * TAU / 3
+			_icon("m_stun", p + Vector2(cos(a) * 24, -h * 0.82 + sin(a) * 7), 15)
 	if u.chained and not v.gone:
 		_icon("m_chain", p + Vector2(0, -14), 26)
 
@@ -650,7 +859,7 @@ func _plate(id: int, idle: bool) -> void:
 			_icon(s[0], p + Vector2(sx, 2), 23)
 			if s[0] != "m_water": _text(p + Vector2(sx + 12, 14), str(s[1]), 16, UI.BONE)
 			sx += 25
-	if not queue.is_empty() or B.over != "":
+	if not idle or B.over != "":
 		return
 	var tall := 226.0 if big else (118.0 if u.elite else 98.0)
 	var head: Vector2 = v.pos + Vector2(0, -tall)
