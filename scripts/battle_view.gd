@@ -1,0 +1,844 @@
+class_name BattleView
+extends Control
+## Draws a battle and turns clicks into engine calls. The engine resolves instantly and queues
+## events; this screen plays them back one by one against its own copy of positions and HP.
+
+signal finished
+
+const TW := 112.0
+const TH := 56.0
+const ORIGIN := Vector2(571, 176)
+
+var R: Dictionary
+var B: Dictionary
+var V := {}            # unit id -> what is on screen: pos, hp, guard, alpha, flash, hop
+var tiles := []        # tiles as currently shown
+var queue := []
+var wait := 0.0
+var floats := []
+var beams := []
+var clock := 0.0
+var sel := -1
+var skill := ""
+var hover := Vector2i(-9, -9)
+var undo := []
+var fc := {}           # damage forecast for friends
+var pv := {}           # preview of the hovered skill
+var pv_key := ""
+var reach := []
+var targets := []
+var hud: Control
+var info: VBoxContainer
+var info_key := ""
+var hover_skill := ""
+var banner := ""
+var banner_t := 0.0
+var help: Control
+var ended := false
+var fast := false
+
+func setup(run: Dictionary) -> void:
+	R = run
+	B = R.battle
+	B.fx = []
+
+func _ready() -> void:
+	set_anchors_preset(PRESET_FULL_RECT)
+	mouse_filter = MOUSE_FILTER_STOP
+	tiles = B.tiles.duplicate()
+	for u in B.units:
+		if not u.dead:
+			V[u.id] = _shown(u)
+	hud = Control.new()
+	hud.set_anchors_preset(PRESET_FULL_RECT)
+	hud.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(hud)
+	_pick_first()
+	_changed()
+	say_banner("%s" % (Foes.DATA[Data.BOSSES[R.region]].name if B.boss else "Round %d" % B.round))
+	if R.fights == 0 and B.round == 1:
+		show_help()
+
+func _shown(u: Dictionary) -> Dictionary:
+	return {pos = at(u.x, u.y, u.size), hp = u.hp, guard = u.guard, alpha = 0.35 if u.down else 1.0, flash = 0.0, hop = 0.0, lunge = Vector2.ZERO, gone = u.down, u = u}
+
+func say_banner(s: String) -> void:
+	banner = s
+	banner_t = 1.3
+
+# ---------- geometry
+static func at(x: float, y: float, size := 1) -> Vector2:
+	var o := (size - 1) * 0.5
+	return ORIGIN + Vector2((x + o - y - o) * TW / 2, (x + y + o * 2) * TH / 2)
+
+static func cell_at(p: Vector2) -> Vector2i:
+	var d := p - ORIGIN
+	var a := d.x / (TW / 2)
+	var b := d.y / (TH / 2)
+	return Vector2i(int(floor((a + b) / 2 + 0.5)), int(floor((b - a) / 2 + 0.5)))
+
+func diamond(x: int, y: int, k := 0.92) -> PackedVector2Array:
+	var c := at(x, y)
+	return PackedVector2Array([c + Vector2(0, -TH / 2 * k), c + Vector2(TW / 2 * k, 0), c + Vector2(0, TH / 2 * k), c + Vector2(-TW / 2 * k, 0)])
+
+# ---------- state changes
+func busy() -> bool:
+	return not queue.is_empty() or wait > 0 or ended
+
+func unit(id: int):
+	return E.by_id(B, id)
+
+func _pick_first() -> void:
+	if E.alive(unit(sel)) if sel >= 0 else false:
+		return
+	sel = -1
+	for u in E.crew(B):
+		sel = u.id
+		break
+
+func _changed() -> void:
+	queue.append_array(B.fx)
+	B.fx = []
+	pv = {}
+	pv_key = ""
+	fc = E.forecast(B) if B.over == "" else {}
+	_pick_first()
+	_retarget()
+	if queue.is_empty():
+		_hud()
+
+func _retarget() -> void:
+	reach = []
+	targets = []
+	var u = unit(sel) if sel >= 0 else null
+	if not E.alive(u):
+		return
+	if skill != "" and not E.can_use(B, u, skill):
+		skill = ""
+	if skill != "":
+		targets = E.targets(B, u, skill)
+	elif not u.moved:
+		reach = E.reach(B, u, u.move).slice(1)
+	info_key = ""
+
+func select(id: int) -> void:
+	sel = id
+	skill = ""
+	Sfx.play("tap")
+	_retarget()
+	_hud()
+
+func pick_skill(id: String) -> void:
+	var u = unit(sel)
+	if busy() or not E.alive(u) or not E.can_use(B, u, id):
+		return
+	skill = "" if skill == id else id
+	_retarget()
+	pv_key = ""
+	_hud()
+
+func click(c: Vector2i) -> void:
+	if B.over != "" or busy():
+		return
+	var u = unit(sel) if sel >= 0 else null
+	if skill != "" and E.alive(u):
+		if targets.any(func(t): return t[0] == c.x and t[1] == c.y):
+			undo = []
+			E.use_skill(B, u, skill, c.x, c.y)
+			skill = ""
+			_changed()
+			return
+	var o = E.unit_at(B, c.x, c.y)
+	if o != null and o.side == "crew":
+		select(o.id)
+		return
+	if skill != "":
+		skill = ""
+		_retarget()
+		_hud()
+		return
+	if E.alive(u) and reach.any(func(t): return t[0] == c.x and t[1] == c.y):
+		undo.append(E.clone(B))
+		E.move_crew(B, u, c.x, c.y)
+		_changed()
+
+func do_undo() -> void:
+	if undo.is_empty() or busy():
+		return
+	var old: Dictionary = undo.pop_back()
+	old.fx = []
+	R.battle = old
+	B = old
+	for u in B.units:
+		if not u.dead:
+			V[u.id] = _shown(u)
+	skill = ""
+	_changed()
+
+func end_turn() -> void:
+	if busy() or B.over != "":
+		return
+	Sfx.play("turn")
+	undo = []
+	skill = ""
+	E.end_turn(B)
+	_changed()
+	Run.save(R)
+
+func cycle() -> void:
+	var list := E.crew(B)
+	if list.is_empty():
+		return
+	var i := 0
+	for k in list.size():
+		if list[k].id == sel:
+			i = k + 1
+	select(list[i % list.size()].id)
+
+func _gui_input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion:
+		var c := pick_cell(e.position)
+		if c != hover:
+			hover = c
+			info_key = ""
+	elif e is InputEventMouseButton and e.pressed:
+		if e.button_index == MOUSE_BUTTON_LEFT:
+			fast = true
+			hover = pick_cell(e.position)
+			click(hover)
+		elif e.button_index == MOUSE_BUTTON_RIGHT and not busy():
+			skill = ""
+			_retarget()
+			_hud()
+
+## Prefer the figure under the cursor, then the tile.
+func pick_cell(p: Vector2) -> Vector2i:
+	var c := cell_at(p)
+	if skill != "" and targets.any(func(t): return t[0] == c.x and t[1] == c.y):
+		return c
+	if E.unit_at(B, c.x, c.y) != null or (skill == "" and reach.any(func(t): return t[0] == c.x and t[1] == c.y)):
+		return c
+	var best := c
+	var low := -1.0
+	for u in E.live(B):
+		var q := at(u.x, u.y, u.size)
+		var s := 1.0 if u.size == 1 else 2.3
+		if absf(p.x - q.x) < 30 * s and p.y < q.y + 14 and p.y > q.y - 84 * s and q.y > low:
+			low = q.y
+			best = Vector2i(u.x, u.y)
+	return best
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	if not e.pressed or e.echo:
+		return
+	match e.keycode:
+		KEY_TAB: cycle()
+		KEY_E, KEY_SPACE: end_turn()
+		KEY_Z: do_undo()
+		KEY_H: show_help()
+		KEY_ESCAPE:
+			if help: help.queue_free(); help = null
+			skill = ""
+			_retarget()
+			_hud()
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
+			var u = unit(sel)
+			if E.alive(u):
+				var acts: Array = u.skills.filter(func(k): return Skills.is_active(k))
+				var i: int = e.keycode - KEY_1
+				if i < acts.size():
+					pick_skill(acts[i])
+
+# ---------- playback
+func _process(dt: float) -> void:
+	clock += dt
+	banner_t = maxf(0, banner_t - dt)
+	for id in V:
+		var v: Dictionary = V[id]
+		if v.has("to"):
+			v.pos = v.pos.move_toward(v.to, dt * (1400 if fast else 760))
+			if v.pos == v.to:
+				v.erase("to")
+		v.flash = maxf(0, v.flash - dt * 4)
+		v.hop = maxf(0, v.hop - dt * 4)
+		v.lunge = v.lunge.lerp(Vector2.ZERO, minf(1, dt * 9))
+		if v.gone:
+			v.alpha = maxf(0.32 if v.u.side == "crew" else 0.0, v.alpha - dt * 3)
+	for f in floats:
+		f.t += dt
+	floats = floats.filter(func(f): return f.t < 1.1)
+	for b in beams:
+		b.t += dt
+	beams = beams.filter(func(b): return b.t < 0.28)
+	if wait > 0:
+		wait -= dt * (2.2 if fast else 1.0)
+	while wait <= 0 and not queue.is_empty():
+		wait = _play(queue.pop_front())
+		if queue.is_empty():
+			fast = false
+			_settle()
+	if queue.is_empty() and wait <= 0 and B.over != "" and not ended:
+		ended = true
+		Sfx.play("win" if B.over == "win" else "lose")
+		say_banner("The way is clear" if B.over == "win" else ("The coffin breaks open" if E.coffin(B).dead else "Nobody left to carry it"))
+		banner_t = 9
+		get_tree().create_timer(1.5).timeout.connect(func(): finished.emit())
+	_preview()
+	_show_info()
+	queue_redraw()
+
+func _settle() -> void:
+	tiles = B.tiles.duplicate()
+	for u in B.units:
+		if E.alive(u) and V.has(u.id):
+			V[u.id].hp = u.hp
+			V[u.id].guard = u.guard
+			V[u.id].u = u
+	_hud()
+
+func _float(id: int, s: String, col: Color, size := 24) -> void:
+	if V.has(id):
+		var n := floats.filter(func(f): return f.id == id and f.t < 0.5).size()
+		var tall := 98.0 if V[id].u.size == 1 else 210.0
+		floats.append({id = id, p = V[id].pos + Vector2(0, -tall - n * 20), s = s, c = col, t = 0.0, z = size})
+
+func _play(e: Dictionary) -> float:
+	var v = V.get(e.get("id", -1))
+	match e.t:
+		"move":
+			if v == null: return 0.0
+			var to := at(e.x, e.y, v.u.size)
+			var far: float = v.pos.distance_to(to)
+			v.to = to
+			Sfx.play("move")
+			return minf(0.32, far / 760.0) + 0.03
+		"fall":
+			if v == null: return 0.0
+			v.to = at(e.x, e.y) + Vector2(0, 26)
+			_float(e.id, "Into the pit!", UI.GOLD)
+			return 0.3
+		"dmg":
+			if v == null: return 0.0
+			v.hp = e.hp
+			v.guard = e.guard
+			v.flash = 1.0
+			if e.blocked: _float(e.id, "Guard %d" % e.blocked, UI.TEAL, 19)
+			if e.n: _float(e.id, "-%d" % e.n, {sin = UI.PURPLE, shock = Color("f7e27a"), chain = Color("c9ccd6")}.get(e.tag, UI.RED), 28 if e.n < 10 else 40)
+			Sfx.play("hurt" if E.is_friend(v.u) else {sin = "sin", chain = "chain", shock = "zap"}.get(e.tag, "hit"))
+			if v.u.side == "coffin" and e.n and randf() < 0.6:
+				floats.append({id = -1, p = v.pos + Vector2(0, -120), s = "\"%s\"" % Data.BARKS.hurt.pick_random(), c = UI.BONE, t = -1.0, z = 18})
+			return 0.17
+		"die":
+			if v == null: return 0.0
+			v.gone = true
+			Sfx.play("die")
+			if v.u.side == "crew": _float(e.id, "%s falls" % v.u.name, UI.RED)
+			return 0.2
+		"heal":
+			if v == null: return 0.0
+			v.hp = e.hp
+			_float(e.id, "+%d" % e.n, UI.GREEN)
+			Sfx.play("heal")
+			return 0.1
+		"guard":
+			if v == null: return 0.0
+			v.guard = e.guard
+			_float(e.id, "Guard +%d" % e.n, UI.TEAL, 19)
+			Sfx.play("guard")
+			return 0.05
+		"say":
+			_float(e.id, e.s, UI.PURPLE if e.s.begins_with("Sin") or e.s.begins_with("Curse") else UI.BONE, 19)
+			return 0.07
+		"spawn":
+			V[e.u.id] = _shown(E.by_id(B, e.u.id) if E.by_id(B, e.u.id) != null else e.u)
+			V[e.u.id].hp = e.u.hp
+			V[e.u.id].pos = at(e.u.x, e.u.y, e.u.size)
+			V[e.u.id].gone = false
+			V[e.u.id].alpha = 1.0
+			V[e.u.id].hop = 1.0
+			return 0.12
+		"bump":
+			if v: v.hop = 1.0
+			Sfx.play("bump")
+			return 0.05
+		"zap":
+			if V.has(e.a) and V.has(e.b):
+				beams.append({a = V[e.a].pos + Vector2(0, -46), b = V[e.b].pos + Vector2(0, -40), t = 0.0, c = Color("fbf0a0"), jag = 11.0})
+			Sfx.play("zap")
+			return 0.06
+		"chain":
+			if V.has(e.a) and V.has(e.b):
+				beams.append({a = V[e.a].pos + Vector2(0, -36), b = V[e.b].pos + Vector2(0, -36), t = 0.0, c = Color("c9ccd6"), jag = 3.0})
+			return 0.03
+		"attack":
+			if v and not e.cells.is_empty():
+				var c: Array = e.cells[0]
+				v.lunge = (at(c[0], c[1]) - v.pos).limit_length(34)
+			return 0.2
+		"skill":
+			if v:
+				v.hop = 0.7
+				v.lunge = (at(e.x, e.y) - v.pos).limit_length(22)
+			return 0.08
+		"tile":
+			tiles[e.y * E.W + e.x] = e.to
+			if e.to == "water": Sfx.play("water")
+			return 0.02
+		"round":
+			say_banner("Round %d" % e.n)
+			return 0.35
+		"grab":
+			Sfx.play("grab")
+			return 0.1
+	return 0.0
+
+# ---------- previews
+func _preview() -> void:
+	if busy():
+		pv = {}
+		return
+	var key := "%s %s %s" % [sel, skill, hover]
+	if key == pv_key:
+		return
+	pv_key = key
+	pv = {}
+	if skill == "" or not targets.any(func(t): return t[0] == hover.x and t[1] == hover.y):
+		return
+	var C := E.clone(B)
+	E.use_skill(C, E.by_id(C, sel), skill, hover.x, hover.y)
+	var d := {}
+	for u in C.units:
+		var o = E.by_id(B, u.id)
+		if o == null:
+			continue
+		var x := {hp = u.hp - o.hp, guard = u.guard - o.guard, dead = (u.dead or u.down) and not (o.dead or o.down), sin = u.sin - o.sin, stun = u.stun > o.stun, chained = u.chained and not o.chained, moved = u.x != o.x or u.y != o.y, x = u.x, y = u.y}
+		if x.hp or x.guard or x.dead or x.sin or x.stun or x.chained or x.moved:
+			d[u.id] = x
+	pv = {d = d, fc = E.forecast(C) if C.over == "" else {}}
+
+# ---------- drawing
+func _text(p: Vector2, s: String, size: int, col: Color, kind := "bold", outline := 6) -> void:
+	var f := UI.font(kind)
+	var w := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	draw_string_outline(f, p - Vector2(w / 2, 0), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, outline, UI.INK)
+	draw_string(f, p - Vector2(w / 2, 0), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+func _sprite(name: String, foot: Vector2, h: float, mod := Color.WHITE, flip := false, foot_k := 0.885) -> void:
+	var t := UI.tex(name)
+	var w := h * t.get_width() / t.get_height()
+	var r := Rect2(foot.x - w / 2, foot.y - h * foot_k, w, h)
+	if flip:
+		draw_set_transform(Vector2(foot.x * 2, 0), 0, Vector2(-1, 1))
+	draw_texture_rect(t, r, false, mod)
+	if flip:
+		draw_set_transform(Vector2.ZERO)
+
+func _mark(c: Array, col: Color, k := 0.9, w := 3.0) -> void:
+	var p := diamond(c[0], c[1], k)
+	draw_colored_polygon(p, Color(col, 0.3))
+	p.append(p[0])
+	draw_polyline(p, col, w, true)
+
+func _draw() -> void:
+	draw_texture_rect(UI.tex("bg_%d" % B.region), Rect2(0, -70, 1280, 720), false)
+	draw_rect(Rect2(0, 560, 1280, 160), Color("0c080c"))
+	# floor
+	for y in E.H:
+		for x in E.W:
+			var t: String = tiles[y * E.W + x]
+			var c := at(x, y)
+			var name := "floor_%d_%d" % [B.region, (x * 7 + y * 5 + x * y) % 3]
+			var bob := 0.0
+			if t == "water":
+				name = "water"
+				bob = 3 + sin(clock * 1.7 + x + y * 0.7) * 1.5
+			elif t == "pit":
+				name = "pit"
+			var k := TW / 232.0
+			draw_texture_rect(UI.tex(name), Rect2(c.x - 132 * k, c.y - 66 * k + bob, 264 * k, 200 * k), false)
+	var idle := not busy()
+	var u = unit(sel) if sel >= 0 else null
+	# foe intents
+	if queue.is_empty() and B.over == "":
+		var hv = E.unit_at(B, hover.x, hover.y)
+		var hot := {}
+		for f in E.foes(B):
+			if f.intent == null or f.stun:
+				continue
+			var a := E.aim(B, f, f.intent, f.x, f.y)
+			var loud: bool = hv != null and hv.id == f.id
+			for c in a.hit:
+				hot[Vector2i(c[0], c[1])] = hot.get(Vector2i(c[0], c[1]), false) or loud
+			if f.intent.p != "zone" and not a.hit.is_empty():
+				var p0 := at(f.x, f.y, f.size)
+				for c in a.hit:
+					var p1 := at(c[0], c[1])
+					var col := Color(UI.RED, 0.95 if loud else 0.55)
+					draw_line(p0, p1, Color(UI.INK, 0.5), 7, true)
+					draw_line(p0, p1, col, 4, true)
+			elif not a.path.is_empty():
+				draw_line(at(f.x, f.y), at(a.path[-1][0], a.path[-1][1]), Color(UI.RED, 0.35), 3, true)
+		for c in hot:
+			_mark([c.x, c.y], Color("ff5a4a") if hot[c] else UI.RED, 0.84 + sin(clock * 4) * 0.02, 4.0 if hot[c] else 2.5)
+		for s in B.spawns:
+			_mark([s.x, s.y], UI.PURPLE, 0.6)
+			_text(at(s.x, s.y) + Vector2(0, 6), "something stirs", 15, UI.PURPLE)
+		if B.flood < 6:
+			var every := 1 if E.relic(B, "moondial") else 2
+			var next: int = 3 if B.round < 3 else B.round + every - (B.round - 3) % every
+			if next - B.round == 1:
+				for y in E.H:
+					_mark([B.flood, y], UI.TEAL, 0.5, 1.5)
+	if idle and E.alive(u):
+		_mark([u.x, u.y], UI.GOLD, 0.95, 4)
+		for c in reach:
+			_mark(c, Color("d9d2a4"), 0.62, 2)
+		for c in targets:
+			_mark(c, UI.GOLD, 0.82, 3)
+	if E.inb(hover.x, hover.y) and idle:
+		var p := diamond(hover.x, hover.y, 0.98)
+		p.append(p[0])
+		draw_polyline(p, UI.BONE, 2, true)
+	# everything standing, back to front
+	var things := []
+	for y in E.H:
+		for x in E.W:
+			if tiles[y * E.W + x] == "rock":
+				things.append([at(x, y).y, "rock", at(x, y)])
+	for i in B.items:
+		things.append([at(i.x, i.y).y, "item", i])
+	for id in V:
+		if V[id].alpha > 0.01:
+			things.append([V[id].pos.y + (0.5 if not V[id].gone else -8.0), "unit", id])
+	things.sort_custom(func(a, b): return a[0] < b[0])
+	for t in things:
+		match t[1]:
+			"rock":
+				_sprite("rock", t[2] + Vector2(0, 14), 96)
+			"item":
+				var p := at(t[2].x, t[2].y)
+				_sprite("crate", p + Vector2(0, 10 + sin(clock * 3) * 2), 62)
+				_text(p + Vector2(24, -26), str(t[2].t), 17, UI.GOLD)
+			"unit":
+				_unit(t[2])
+	for id in V:
+		if not V[id].gone and V[id].alpha > 0.5:
+			_plate(id, idle)
+	for b in beams:
+		var pts := PackedVector2Array()
+		for i in 9:
+			var q: Vector2 = b.a.lerp(b.b, i / 8.0)
+			if i > 0 and i < 8:
+				q += Vector2(randf_range(-1, 1), randf_range(-1, 1)) * b.jag
+			pts.append(q)
+		draw_polyline(pts, UI.INK, 9, true)
+		draw_polyline(pts, b.c, 4, true)
+	for f in floats:
+		if f.t < 0 or f.t < 1.1:
+			var a := clampf(2.2 - maxf(0, f.t) * 2, 0, 1)
+			_text(f.p - Vector2(0, maxf(0, f.t) * 34), f.s, f.z, Color(f.c, a), "bold", int(7 * a))
+	if banner_t > 0 and banner != "":
+		_text(Vector2(620, 92), banner, 46, Color(UI.BONE, minf(1, banner_t * 2)), "title", int(12 * minf(1, banner_t * 2)))
+
+func _unit(id: int) -> void:
+	var v: Dictionary = V[id]
+	var u: Dictionary = v.u
+	var big: bool = u.size > 1
+	var p: Vector2 = v.pos + v.lunge
+	var breathe := sin(clock * 2.4 + id * 1.7) * 1.6
+	var h := 262.0 if big else 112.0
+	if u.elite: h = 134
+	if u.kind == "coffin": h = 116
+	if u.kind in ["stone", "totem"]: h = 104
+	draw_set_transform(v.pos + Vector2(0, 6), 0, Vector2(1, 0.45))
+	draw_circle(Vector2.ZERO, 78 if big else 34, Color(0, 0, 0, 0.42 * v.alpha))
+	draw_set_transform(Vector2.ZERO)
+	var fly := -16.0 + sin(clock * 3 + id) * 5 if u.fly else 0.0
+	var name: String = u.kind
+	if u.side == "crew": name = "%s_%s" % [u.cls, u.race]
+	var mod := Color(1, 1, 1, v.alpha)
+	if v.flash > 0: mod = Color(1 + v.flash * 1.2, 1 - v.flash * 0.5, 1 - v.flash * 0.5, v.alpha)
+	elif u.stun: mod = Color(0.62, 0.62, 0.78, v.alpha)
+	elif u.elite: mod = Color(1.12, 0.86, 0.8, v.alpha)
+	var foot := p + Vector2(0, 14 + fly - v.hop * 14)
+	if u.side in ["coffin", "prop"]: breathe = 0
+	if v.gone and u.side == "crew":
+		mod = Color(0.45, 0.4, 0.5, 0.55)
+		h = 84
+	_sprite(name, foot + Vector2(0, 26 if big else 0), h + breathe, mod, u.side == "foe", 0.94 if big else 0.885)
+	if u.chained and not v.gone:
+		_icon("m_chain", p + Vector2(0, -14), 26)
+
+func _icon(name: String, p: Vector2, s: float) -> void:
+	draw_texture_rect(UI.tex(name), Rect2(p - Vector2(s, s) / 2, Vector2(s, s)), false)
+
+func _plate(id: int, idle: bool) -> void:
+	var v: Dictionary = V[id]
+	var u: Dictionary = v.u
+	if u.side == "prop":
+		_text(v.pos + Vector2(0, 24), str(v.hp), 16, UI.DIM)
+		return
+	var big: bool = u.size > 1
+	var w := 130.0 if big else 58.0
+	var p: Vector2 = v.pos + Vector2(-w / 2, 40 if big else 18)
+	draw_rect(Rect2(p - Vector2(2, 2), Vector2(w + 4, 12)), UI.INK)
+	draw_rect(Rect2(p, Vector2(w * clampf(float(v.hp) / u.max, 0, 1), 8)), UI.RED if u.side == "foe" else (UI.GOLD if u.side == "coffin" else UI.GREEN))
+	_text(p + Vector2(w / 2, 15), str(v.hp), 17, UI.BONE)
+	if v.guard > 0:
+		_icon("m_shield", p + Vector2(-9, 4), 24)
+		_text(p + Vector2(-9, 10), str(v.guard), 15, Color.WHITE)
+	var sx := w + 10
+	for s in [["m_sin", u.sin], ["m_grit", u.grit if u.cls == "knight" else 0], ["m_water", 1 if u.side == "foe" and E.is_wet(B, u) else 0]]:
+		if s[1] > 0:
+			_icon(s[0], p + Vector2(sx, 2), 23)
+			if s[0] != "m_water": _text(p + Vector2(sx + 12, 14), str(s[1]), 16, UI.BONE)
+			sx += 25
+	if not queue.is_empty() or B.over != "":
+		return
+	var tall := 226.0 if big else (118.0 if u.elite else 98.0)
+	var head: Vector2 = v.pos + Vector2(0, -tall)
+	if u.side == "foe":
+		if u.stun:
+			_icon("m_stun", head, 28)
+		elif u.intent != null:
+			_icon("n_event" if u.intent.p == "special" and u.intent.dmg == 0 else "m_blade", head + Vector2(-9, 0), 25)
+			if u.intent.dmg > 0:
+				_text(head + Vector2(13, 8), str(E.foe_dmg(B, u, u.intent)), 21, Color("ff8a78"))
+	var now: Dictionary = fc
+	if not pv.is_empty(): now = pv.fc
+	if E.is_friend(u) and now.has(id):
+		draw_circle(head + Vector2(24, 12), 14, UI.INK)
+		draw_circle(head + Vector2(24, 12), 12, UI.RED if now[id] < v.hp else Color.WHITE)
+		_text(head + Vector2(24, 19), str(now[id]), 19, Color.WHITE, "bold", 5)
+	elif E.is_friend(u) and fc.has(id) and not pv.is_empty():
+		_icon("m_shield", head + Vector2(24, 12), 26)
+	if pv.is_empty() or not idle or not pv.d.has(id):
+		return
+	var d: Dictionary = pv.d[id]
+	var y := -16.0
+	if d.moved:
+		draw_line(v.pos, at(d.x, d.y, u.size), UI.INK, 8, true)
+		draw_line(v.pos, at(d.x, d.y, u.size), UI.GOLD, 4, true)
+		draw_circle(at(d.x, d.y, u.size), 7, UI.GOLD)
+	var lines := []
+	if d.dead: lines.append(["Dead" if u.side == "foe" else "Falls", UI.GOLD, 26])
+	elif d.hp < 0: lines.append([str(d.hp), UI.GOLD if u.side == "foe" else UI.RED, 28])
+	elif d.hp > 0: lines.append(["+%d" % d.hp, UI.GREEN, 26])
+	if d.sin > 0 and not d.dead: lines.append(["Sin +%d" % d.sin, UI.PURPLE, 18])
+	if d.stun and not d.dead: lines.append(["Stun", UI.BONE, 18])
+	if d.chained and not d.dead: lines.append(["Chained", UI.BONE, 18])
+	if d.guard > 0: lines.append(["Guard +%d" % d.guard, UI.TEAL, 18])
+	for l in lines:
+		_text(head + Vector2(0, y), l[0], l[2], l[1])
+		y -= 21
+
+# ---------- panels
+func _hud() -> void:
+	for c in hud.get_children():
+		c.queue_free()
+	# crew, left
+	var col := VBoxContainer.new()
+	col.position = Vector2(12, 12)
+	hud.add_child(col)
+	for u in B.units:
+		if u.side != "crew":
+			continue
+		var on: bool = u.id == sel
+		var c := UI.card((func(): select(u.id)) if E.alive(u) else null, Vector2(206, 92), UI.GOLD if on else UI.INK, 8)
+		var h := HBoxContainer.new()
+		h.mouse_filter = MOUSE_FILTER_IGNORE
+		c.box.add_child(h)
+		h.add_child(UI.pic("%s_%s" % [u.cls, u.race], 58, 70))
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 1)
+		v.mouse_filter = MOUSE_FILTER_IGNORE
+		h.add_child(v)
+		v.add_child(UI.line(u.name, 19, UI.class_color(u.cls).lightened(0.25), "bold"))
+		v.add_child(UI.line("%d / %d HP" % [u.hp, u.max] if not u.down else "Fallen", 16, UI.BONE if not u.down else UI.RED))
+		v.add_child(UI.line("Vigor %d%s" % [u.vigor, "" if u.moved else ", can move"], 15, UI.GOLD if u.vigor else UI.DIM))
+		v.add_child(UI.bar(u.curse, 10, UI.PURPLE, 108, 8))
+		c.node.tooltip_text = UI.wrap("Curse %d of 10. %s" % [u.curse, " ".join(u.hexes.map(func(k): return "%s: %s" % [Data.HEXES[k].name, Data.HEXES[k].up]))])
+		col.add_child(c.node)
+	# loot, under the crew
+	var loot := HFlowContainer.new()
+	loot.position = Vector2(14, 420)
+	loot.custom_minimum_size = Vector2(206, 0)
+	loot.add_theme_constant_override("h_separation", 2)
+	hud.add_child(loot)
+	for id in B.relics:
+		var p := UI.pic(id, 32, 32)
+		p.mouse_filter = MOUSE_FILTER_STOP
+		p.tooltip_text = UI.wrap("%s\n%s" % [Data.RELICS[id].name, Data.RELICS[id].text])
+		loot.add_child(p)
+	# right side: info, then buttons
+	var side := PanelContainer.new()
+	side.position = Vector2(1030, 12)
+	side.custom_minimum_size = Vector2(238, 0)
+	side.size.x = 238
+	side.mouse_filter = MOUSE_FILTER_IGNORE
+	hud.add_child(side)
+	info = VBoxContainer.new()
+	info.mouse_filter = MOUSE_FILTER_IGNORE
+	side.add_child(info)
+	info_key = ""
+	var end := UI.button("End turn  [E]", end_turn, 23)
+	end.position = Vector2(1090, 622)
+	end.size = Vector2(178, 82)
+	end.disabled = B.over != "" or busy()
+	end.add_theme_stylebox_override("normal", UI.box(Color("7b2230"), UI.INK))
+	end.add_theme_stylebox_override("hover", UI.box(Color("9b2f3d"), UI.GOLD))
+	hud.add_child(end)
+	var un := UI.button("Undo move  [Z]", do_undo, 16)
+	un.position = Vector2(1090, 574)
+	un.size = Vector2(130, 40)
+	un.disabled = undo.is_empty()
+	hud.add_child(un)
+	var hp := UI.button("?", show_help, 18)
+	hp.position = Vector2(1228, 574)
+	hp.size = Vector2(40, 40)
+	hud.add_child(hp)
+	# skills, bottom
+	var u = unit(sel) if sel >= 0 else null
+	if not E.alive(u):
+		return
+	var row := HBoxContainer.new()
+	row.position = Vector2(12, 590)
+	hud.add_child(row)
+	var i := 0
+	for id in u.skills:
+		if not Skills.is_active(id):
+			continue
+		i += 1
+		var s: Dictionary = Skills.DATA[id]
+		var ok := E.can_use(B, u, id)
+		var c := UI.card(func(): pick_skill(id), Vector2(152, 114), UI.GOLD if skill == id else UI.class_color(u.cls).darkened(0.35), 8)
+		c.node.disabled = not ok
+		c.node.modulate = Color.WHITE if ok else Color(1, 1, 1, 0.5)
+		c.node.mouse_entered.connect(func(): hover_skill = id; info_key = "")
+		c.node.mouse_exited.connect(func(): if hover_skill == id: hover_skill = ""; info_key = "")
+		var h := HBoxContainer.new()
+		h.mouse_filter = MOUSE_FILTER_IGNORE
+		c.box.add_child(h)
+		h.add_child(UI.pic(UI.mark(id), 42, 42))
+		var used: bool = u.used.has(id)
+		h.add_child(UI.line("Used" if used else "%d Vigor" % s.cost, 16, UI.DIM if used else UI.GOLD, "bold"))
+		var l := UI.label("%d. %s" % [i, s.name], 17, UI.BONE, "bold")
+		l.custom_minimum_size.x = 134
+		c.box.add_child(l)
+		row.add_child(c.node)
+	var pas: Array = u.skills.filter(func(k): return not Skills.is_active(k))
+	if not pas.is_empty():
+		var flow := HFlowContainer.new()
+		flow.custom_minimum_size = Vector2(maxf(120, 1060 - i * 162), 0)
+		row.add_child(flow)
+		for id in pas:
+			var b := PanelContainer.new()
+			b.add_theme_stylebox_override("panel", UI.box(UI.DARK, UI.INK, 2, 5))
+			b.add_child(UI.pic(UI.mark(id), 38, 38))
+			b.mouse_entered.connect(func(): hover_skill = id; info_key = "")
+			b.mouse_exited.connect(func(): if hover_skill == id: hover_skill = ""; info_key = "")
+			flow.add_child(b)
+
+func _show_info() -> void:
+	if info == null or not is_instance_valid(info):
+		return
+	var o = E.unit_at(B, hover.x, hover.y)
+	var key := "%s|%s|%s|%s" % [hover_skill, skill, hover, sel]
+	if key == info_key:
+		return
+	info_key = key
+	for c in info.get_children():
+		info.remove_child(c)
+		c.queue_free()
+	var add := func(t: String, z := 17, col := UI.BONE, k := "body"):
+		var l := UI.label(t, z, col, k)
+		l.custom_minimum_size.x = 210
+		info.add_child(l)
+	var sk := hover_skill if hover_skill != "" else skill
+	if sk != "":
+		var s: Dictionary = Skills.DATA[sk]
+		add.call(s.name, 24, UI.GOLD, "title")
+		add.call(s.text, 18)
+		if s.has("r") and s.r > 1:
+			add.call("Range %d" % (E.srange(unit(sel), s.r) if sel >= 0 else s.r), 16, UI.DIM)
+		var g := UI.glossary(s.text)
+		if g != "":
+			add.call(g, 15, UI.DIM)
+	elif o != null and o.side == "foe":
+		var d: Dictionary = Foes.DATA[o.kind]
+		add.call(("Crowned " if o.elite else "") + d.name, 24, UI.RED.lightened(0.2), "title")
+		add.call("%d / %d HP%s" % [o.hp, o.max, ". Armour %d" % o.armor if o.armor else ""], 17, UI.BONE, "bold")
+		add.call(d.text)
+		if o.stun:
+			add.call("Stunned: it will do nothing.", 17, UI.TEAL)
+		elif o.intent == null:
+			add.call("Not attacking this round.", 17, UI.TEAL)
+		else:
+			add.call("Next: %s%s" % [o.intent.get("label", "attack"), " for %d" % E.foe_dmg(B, o, o.intent) if o.intent.dmg else ""], 17, UI.GOLD, "bold")
+		if o.sin: add.call("Sin %d: takes %d when you end the turn." % [o.sin, o.sin], 16, UI.PURPLE)
+		if o.chained: add.call("Chained to the others.", 16, UI.DIM)
+	elif o != null and o.side == "coffin":
+		add.call("The King's coffin", 24, UI.GOLD, "title")
+		add.call("%d / %d HP" % [o.hp, o.max], 17, UI.BONE, "bold")
+		add.call("If it breaks, he gets out and the descent is over. It cannot move by itself, but it can be dragged and shoved. Standing in water costs it 1 HP a round.")
+	elif o != null and o.side == "crew":
+		add.call(o.name, 24, UI.class_color(o.cls).lightened(0.2), "title")
+		add.call("%s %s, %d / %d HP" % [Data.RACES[o.race].name, Data.CLASSES[o.cls].name, o.hp, o.max], 17)
+		add.call(Data.RACES[o.race].text, 16, UI.DIM)
+		for hx in o.hexes:
+			add.call("%s: %s" % [Data.HEXES[hx].name, Data.HEXES[hx].up], 16, UI.PURPLE)
+	else:
+		var tl := E.tile(B, hover.x, hover.y)
+		var it = null
+		for q in B.items:
+			if q.x == hover.x and q.y == hover.y: it = q
+		if it != null:
+			add.call("A crate", 24, UI.GOLD, "title")
+			add.call("Walk onto it to claim it. Gone in %d rounds." % it.t)
+		elif tl == "pit":
+			add.call("Pit", 24, UI.GOLD, "title")
+			add.call("Foes shoved in here do not come back. Crew cling to the edge and take 4.")
+		elif tl == "water":
+			add.call("Black water", 24, UI.TEAL, "title")
+			add.call("Anyone standing in it is Wet. Crew who end the turn here gain 1 Curse.")
+		elif tl == "rock":
+			add.call("Bone pile", 24, UI.GOLD, "title")
+			add.call("Blocks everything. Good for shoving foes into.")
+		else:
+			add.call("Round %d" % B.round, 24, UI.GOLD, "title")
+			add.call("Red tiles will be hit when you end the turn, whoever is standing there. That includes other foes.", 17)
+			add.call("Water rises every %s from round 3." % ("round" if E.relic(B, "moondial") else "other round"), 16, UI.TEAL)
+
+func show_help() -> void:
+	if help and is_instance_valid(help):
+		help.queue_free()
+		help = null
+		return
+	help = ColorRect.new()
+	help.color = Color(0.03, 0.02, 0.03, 0.8)
+	help.set_anchors_preset(PRESET_FULL_RECT)
+	add_child(help)
+	var p := PanelContainer.new()
+	p.position = Vector2(270, 60)
+	p.custom_minimum_size = Vector2(740, 0)
+	p.add_theme_stylebox_override("panel", UI.box(UI.PANEL, UI.GOLD, 3, 26))
+	help.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	p.add_child(v)
+	v.add_child(UI.label("How to stay above ground", 38, UI.GOLD, "title"))
+	for t in [["coffin", "Protect the coffin. If it breaks, or the whole crew falls, the descent is over."],
+		["m_blade", "Foes always show what they will do next. Red tiles get hit when you end the turn. The red numbers are the damage your side is about to take."],
+		["m_shove", "Attacks move with the attacker. Shove a foe and it may hit its friend instead, or step into a pit."],
+		["m_vigor", "Each turn everyone can move once and spend 2 Vigor. Each skill works once per turn. Hover a target to see exactly what will happen."],
+		["m_chain", "Skills feed each other. Chain foes together, soak them, pile on Sin, then hurt just one."],
+		["m_water", "Water creeps in from behind. Crates vanish after a few rounds. Do not dawdle."]]:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 16)
+		h.add_child(UI.pic(t[0], 50, 50))
+		var l := UI.label(t[1], 19)
+		l.custom_minimum_size.x = 610
+		l.size_flags_vertical = SIZE_SHRINK_CENTER
+		h.add_child(l)
+		v.add_child(h)
+	v.add_child(UI.button("Lift the coffin", show_help, 22))
