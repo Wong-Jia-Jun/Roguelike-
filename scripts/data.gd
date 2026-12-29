@@ -3,19 +3,19 @@ extends RefCounted
 ## Classes, races, hexes, loot, encounters and the King's opinions.
 
 const CLASSES := {
-	"knight": {name = "Knight", hp = 20, move = 3, text = "Hoards Grit by being hit, then spends it all at once."},
-	"ranger": {name = "Ranger", hp = 14, move = 4, text = "Drags things about and Chains foes so they share pain."},
-	"mage": {name = "Mage", hp = 12, move = 3, text = "Soaks the floor, then electrocutes whoever is standing in it."},
-	"cleric": {name = "Cleric", hp = 13, move = 3, text = "Weighs foes down with Sin and raises gravestones."},
+	"knight": {name = "Knight", hp = 20, move = 3, speed = 4, text = "Hoards Grit by being hit, then spends it all at once."},
+	"ranger": {name = "Ranger", hp = 14, move = 4, speed = 7, text = "Drags things about and Chains foes so they share pain."},
+	"mage": {name = "Mage", hp = 12, move = 3, speed = 6, text = "Soaks the floor, then electrocutes whoever is standing in it."},
+	"cleric": {name = "Cleric", hp = 13, move = 3, speed = 5, text = "Weighs foes down with Sin and raises gravestones."},
 }
 
 const RACES := {
 	"human": {name = "Human", text = "Quick study: sees 1 more card when learning skills."},
-	"dwarf": {name = "Dwarf", hp = 4, text = "+4 max HP. Foes cannot shove or drag them."},
-	"elf": {name = "Elf", hp = -1, text = "+1 range on ranged skills. 1 less max HP."},
+	"dwarf": {name = "Dwarf", hp = 4, speed = -1, text = "+4 max HP, -1 Speed. Foes cannot shove or drag them."},
+	"elf": {name = "Elf", hp = -1, speed = 1, text = "+1 range on ranged skills, +1 Speed. 1 less max HP."},
 	"orc": {name = "Orc", hp = 2, text = "+2 max HP. Deals 2 more at half HP or less."},
 	"goblin": {name = "Goblin", hp = -1, text = "Light fingers: +7 gold after every fight. 1 less max HP."},
-	"ratfolk": {name = "Ratfolk", text = "First out of the door: +1 Vigor on the first turn of a fight."},
+	"ratfolk": {name = "Ratfolk", speed = 3, text = "First out of the door: +3 Speed, and +1 Vigor on the first turn of a fight."},
 }
 
 const NAMES := {
@@ -29,7 +29,7 @@ const NAMES := {
 
 ## Hexes: a full Curse meter changes someone for good. Each one is a gift with a bill attached.
 const HEXES := {
-	"gills": {name = "Gills", up = "+2 Vigor when starting a turn in water.", down = "-2 max HP.", hp = -2},
+	"gills": {name = "Gills", up = "+2 Vigor when starting their turn in water.", down = "-2 max HP.", hp = -2},
 	"stoneskin": {name = "Gargoyle Skin", up = "Every hit taken is reduced by 1.", down = "-1 movement.", move = -1},
 	"thirdarm": {name = "Third Arm", up = "+1 Vigor every turn.", down = "-4 max HP.", hp = -4},
 	"owleyes": {name = "Owl Eyes", up = "+1 range on ranged skills.", down = "Foes prefer to attack you."},
@@ -48,7 +48,7 @@ const RELICS := {
 	"finger": {name = "Saint's Spare Finger", text = "The crew starts each fight with 3 Guard."},
 	"bread": {name = "Grave Bread", text = "The crew heals 2 after every fight."},
 	"knuckles": {name = "Iron Knuckles", text = "Collisions deal 2 more."},
-	"smallsins": {name = "Book of Small Sins", text = "The first Sin given each turn is doubled."},
+	"smallsins": {name = "Book of Small Sins", text = "The first Sin given each round is doubled."},
 	"cockerel": {name = "Headless Cockerel", text = "Everyone has 1 more Vigor on the first turn."},
 	"coppercrown": {name = "Copper Crown", text = "Shock deals 1 more to everything it hits."},
 	"manacles": {name = "Rusty Manacles", text = "Two random foes start each fight Chained."},
@@ -59,7 +59,7 @@ const RELICS := {
 	"gloves": {name = "Pallbearer's Gloves", text = "Crew beside the coffin deal 1 more."},
 	"holywater": {name = "Leaking Font", text = "Foes start each fight Wet."},
 	"twicebell": {name = "Twice-Rung Bell", rare = true, text = "Every fifth skill used in a fight happens again, for free."},
-	"blackcandle": {name = "Black Candle", rare = true, text = "Sin hurts twice each turn."},
+	"blackcandle": {name = "Black Candle", rare = true, text = "Sin hurts twice."},
 	"courtesy": {name = "Executioner's Courtesy", rare = true, text = "Killing a foe with exactly enough damage gives 2 Vigor."},
 	"hourglass": {name = "Stopped Hourglass", rare = true, text = "Every third round, everyone gains 2 Vigor."},
 	"wedding": {name = "Wedding Shackles", rare = true, text = "Foes that collide become Chained."},

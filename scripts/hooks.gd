@@ -3,7 +3,7 @@ extends RefCounted
 ## Everything that reacts to an event. engine.gd calls run() for each skill, hex and race of each
 ## standing crew member (`me`), and run_relic() for each piece of loot.
 ##
-## Events: start, turn, end, mod (change c.n / c.t before damage), hurt, kill, fallen, fell,
+## Events: start, round, turn (c.u is whoever is starting theirs), mod (change c.n / c.t before damage), hurt, kill, fallen, fell,
 ##         bump (change c.n), bumped, shoved, shock (change c.n), shocked, sin (change c.n),
 ##         grit, spent, skill, foe_dmg (change c.n)
 
@@ -58,7 +58,7 @@ static func run(ev: String, id: String, B: Dictionary, c: Dictionary, me: Dictio
 				c.n += 2
 		# ================= mage
 		"barefoot":
-			if ev == "turn" and E.in_water(B, me):
+			if ev == "turn" and c.u.id == me.id and E.in_water(B, me):
 				E.vigor(B, me, 1)
 		"numbing":
 			if ev == "shocked":
@@ -90,7 +90,7 @@ static func run(ev: String, id: String, B: Dictionary, c: Dictionary, me: Dictio
 			if ev == "sin":
 				c.n += 1
 		"hallowed":
-			if ev == "turn":
+			if ev == "turn" and c.u.id == me.id:
 				for s in E.live(B):
 					if s.kind == "stone":
 						for f in E.foes_near(B, s, 1):
@@ -103,7 +103,7 @@ static func run(ev: String, id: String, B: Dictionary, c: Dictionary, me: Dictio
 				c.n -= 2
 		# ================= hexes
 		"gills":
-			if ev == "turn" and E.in_water(B, me):
+			if ev == "turn" and c.u.id == me.id and E.in_water(B, me):
 				E.vigor(B, me, 2)
 		"stoneskin":
 			if ev == "start":
@@ -111,14 +111,14 @@ static func run(ev: String, id: String, B: Dictionary, c: Dictionary, me: Dictio
 			elif ev == "turn":
 				me.armor = 1
 		"thirdarm":
-			if ev == "turn":
+			if ev == "turn" and c.u.id == me.id:
 				me.vigor += 1
 		"coldblood":
 			if ev == "mod" and c.t.id == me.id and not B.once.has("cold%d" % me.id):
 				B.once["cold%d" % me.id] = true
 				c.n = 0
 		"sirenthroat":
-			if ev == "turn":
+			if ev == "turn" and c.u.id == me.id:
 				for f in E.foes(B):
 					if E.dist(me, f) > 1 and E.dist(me, f) <= 4 and not f.anchored:
 						E.pull(B, f, me, 1, me)
@@ -141,7 +141,7 @@ static func run(ev: String, id: String, B: Dictionary, c: Dictionary, me: Dictio
 			if ev == "mod" and _mine(c, me) and me.hp * 2 <= me.max:
 				c.n += 2
 		"ratfolk":
-			if ev == "turn" and B.round == 1:
+			if ev == "turn" and c.u.id == me.id and B.round == 1:
 				me.vigor += 1
 
 static func run_relic(ev: String, id: String, B: Dictionary, c: Dictionary) -> void:
@@ -158,7 +158,7 @@ static func run_relic(ev: String, id: String, B: Dictionary, c: Dictionary) -> v
 				B.once["sin%d" % B.round] = true
 				c.n *= 2
 		"cockerel":
-			if ev == "turn" and B.round == 1:
+			if ev == "round" and B.round == 1:
 				for u in E.crew(B):
 					u.vigor += 1
 		"coppercrown":
@@ -190,7 +190,7 @@ static func run_relic(ev: String, id: String, B: Dictionary, c: Dictionary) -> v
 			if ev == "kill" and c.over == 0 and c.src != null and c.src.side == "crew":
 				E.vigor(B, c.src, 2)
 		"hourglass":
-			if ev == "turn" and B.round % 3 == 0:
+			if ev == "round" and B.round % 3 == 0:
 				for u in E.crew(B):
 					E.vigor(B, u, 2)
 		"wedding":

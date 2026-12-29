@@ -349,6 +349,9 @@ static func move_of(c: Dictionary) -> int:
 		m += Data.HEXES[h].get("move", 0)
 	return maxi(1, m)
 
+static func speed_of(c: Dictionary) -> int:
+	return Data.CLASSES[c.cls].speed + Data.RACES[c.race].get("speed", 0)
+
 # ---------- encounters
 static func choose_event(R: Dictionary, i: int) -> void:
 	var q: Dictionary = R.queue[0]
@@ -474,7 +477,11 @@ static func load_run() -> Dictionary:
 		return {}
 	var f := FileAccess.open(SAVE, FileAccess.READ)
 	var v = f.get_var() if f else null
-	return v if v is Dictionary and v.get("over", "x") == "" else {}
+	if not v is Dictionary or v.get("over", "x") != "":
+		return {}
+	if v.battle != null and not v.battle.has("order"):
+		E.upgrade(v.battle, v.crew)
+	return v
 
 static func clear_save() -> void:
 	if FileAccess.file_exists(SAVE):

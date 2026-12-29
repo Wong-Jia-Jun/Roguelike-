@@ -177,7 +177,7 @@ static func damage(B: Dictionary, t: Dictionary, n: float, o := {}) -> int:
 		if t.fresh.has("rising"):
 			lost = 0
 		elif not B.once.has("king") and (t.hp - lost) * 2 <= t.max:
-			# second wind: he stops at half, shrugs everything off, and cannot be hurt until next round
+			# second wind: he stops at half, shrugs everything off, and cannot be hurt until his next turn
 			B.once.king = true
 			t.fresh.rising = true
 			lost = maxi(0, t.hp - t.max / 2)
@@ -249,6 +249,8 @@ static func heal(B: Dictionary, t: Dictionary, n: int) -> int:
 static func guard(B: Dictionary, t: Dictionary, n: int) -> void:
 	if alive(t) and n > 0:
 		t.guard += n
+		if t.side == "coffin":
+			t.fresh.given = t.fresh.get("given", 0) + n
 		fx(B, {t = "guard", id = t.id, n = n, guard = t.guard})
 
 static func curse(B: Dictionary, t: Dictionary, n: int) -> void:
@@ -405,7 +407,7 @@ static func spawn(B: Dictionary, side: String, kind: String, x: int, y: int, ext
 	B.uid += 1
 	var u := {id = B.uid, side = side, kind = kind, x = x, y = y, size = 1, hp = 1, max = 1, guard = 0, armor = 0, sin = 0, chained = false, soaked = 0, stun = 0,
 		numb = 0, dead = false, down = false, fell = false, fly = false, anchored = false, boss = false, elite = false, intent = null,
-		cls = "", ci = -1, race = "", name = "", skills = [], hexes = [], grit = 0, vigor = 0, curse = 0, move = 0, moved = false, used = [], fresh = {}, owner = -1}
+		cls = "", ci = -1, race = "", name = "", skills = [], hexes = [], grit = 0, vigor = 0, curse = 0, move = 0, speed = 0, moved = false, used = [], fresh = {}, owner = -1}
 	u.merge(extra, true)
 	B.units.append(u)
 	fx(B, {t = "spawn", u = u.duplicate(true)})
@@ -417,7 +419,7 @@ static func spawn_foe(B: Dictionary, kind: String, x: int, y: int, elite := fals
 	if elite:
 		hp = int(round(hp * 1.8))
 	return spawn(B, "foe", kind, x, y, {hp = hp, max = hp, armor = d.get("armor", 0), fly = d.get("fly", false), size = d.get("size", 1),
-		boss = d.get("boss", false), anchored = d.get("anchored", false), elite = elite, name = d.name})
+		boss = d.get("boss", false), anchored = d.get("anchored", false), elite = elite, name = d.name, speed = d.speed})
 
 static func nearest_free(B: Dictionary, x: int, y: int) -> Array:
 	for r in 12:
@@ -631,9 +633,9 @@ static func options(B: Dictionary, e: Dictionary, x: int, y: int) -> Array:
 					out.append(base.merged({mark = m.id}))
 	return out
 
-static func plan(B: Dictionary, e: Dictionary) -> void:
+static func plan(B: Dictionary, e: Dictionary, for_round: int) -> void:
 	e.intent = null
-	if e.stun > 0 or Foes.plan(B, e):
+	if e.stun > 0 or Foes.plan(B, e, for_round):
 		return
 	var want_coffin := rnd(B) < 0.45
 	var best := {}
@@ -720,57 +722,101 @@ static func check(B: Dictionary) -> String:
 		B.over = "win"
 	return B.over
 
-static func start_turn(B: Dictionary) -> void:
-	for u in crew(B):
-		u.vigor = VIGOR
-		u.moved = false
-		u.used = []
-		u.fresh = {}
-		u.guard = mini(u.guard, 10) if has(u, "oldarmour") else 0
-		grit(B, u, 1)
-	coffin(B).guard = 0
-	trigger(B, "turn", {round = B.round})
+## Turns go one unit at a time. B.order holds this round's ids, fastest first; B.turn points at whoever is acting.
+## A foe spends its turn landing the attack it showed, then moves and shows the next one, so everyone in the
+## crew gets a turn between seeing an attack and taking it.
+static func by_speed(B: Dictionary) -> Array:
+	var list: Array = B.units.filter(func(u): return not u.dead and u.speed > 0)
+	var rank := func(u): return u.speed * 10 + (2 if u.side == "crew" else (1 if u.side == "prop" else 0))
+	list.sort_custom(func(a, b): return a.id < b.id if rank.call(a) == rank.call(b) else rank.call(a) > rank.call(b))
+	return list.map(func(u): return u.id)
 
-static func end_turn(B: Dictionary) -> void:
-	if B.over != "":
-		return
-	trigger(B, "end", {round = B.round})
-	for u in crew(B):
-		if in_water(B, u) and not has(u, "barefoot") and not relic(B, "waxboots"):
-			curse(B, u, 1)
-	for j in live(B):
-		if j.kind == "totem":
-			var near := foes_near(B, j, 3)
-			near.sort_custom(func(a, b): return dist(j, a) * 100 + a.hp < dist(j, b) * 100 + b.hp)
-			if not near.is_empty():
-				fx(B, {t = "zap", a = j.id, b = near[0].id})
-				shock(B, near[0], 2, by_id(B, j.owner))
+static func current(B: Dictionary):
+	return by_id(B, B.order[B.turn]) if B.turn >= 0 and B.turn < B.order.size() else null
+
+## Who acts next, starting with whoever is acting now. The second list is next round's.
+static func upcoming(B: Dictionary) -> Array:
+	var up := func(id): return alive(by_id(B, id))
+	return [B.order.slice(maxi(0, B.turn)).filter(up), by_speed(B).filter(up)]
+
+static func _open(B: Dictionary, u: Dictionary) -> void:
+	u.fresh = {}
+	if B.round > 1:
+		u.guard = mini(u.guard, 10) if has(u, "oldarmour") else 0
+	grit(B, u, 1)
+	trigger(B, "turn", {round = B.round, u = u})
+
+## Vigor refills when a turn ends, so whatever friends hand over while someone waits is still there on their turn.
+static func _close(B: Dictionary, u: Dictionary) -> void:
+	if alive(u) and in_water(B, u) and not has(u, "barefoot") and not relic(B, "waxboots"):
+		curse(B, u, 1)
+	u.vigor = VIGOR
+	u.moved = false
+	u.used = []
+
+static func _totem_turn(B: Dictionary, j: Dictionary) -> void:
+	var near := foes_near(B, j, 3)
+	near.sort_custom(func(a, b): return dist(j, a) * 100 + a.hp < dist(j, b) * 100 + b.hp)
+	if not near.is_empty():
+		fx(B, {t = "zap", a = j.id, b = near[0].id})
+		shock(B, near[0], 2, by_id(B, j.owner))
+
+static func _foe_turn(B: Dictionary, e: Dictionary) -> void:
+	e.guard = 0
 	var judge = null
 	for u in crew(B):
 		if u.cls == "cleric":
 			judge = u
 	for k in (2 if relic(B, "blackcandle") else 1):
-		for f in foes(B):
-			if alive(f) and f.sin > 0:
-				var n: int = f.sin
-				if not crew_has(B, "unforgiven"):
-					f.sin -= 1
-				damage(B, f, n, {tag = "sin", src = judge})
-	if check(B) != "":
+		if alive(e) and e.sin > 0:
+			var n: int = e.sin
+			if not crew_has(B, "unforgiven"):
+				e.sin -= 1
+			damage(B, e, n, {tag = "sin", src = judge})
+	e.fresh = {}
+	if check(B) != "" or not alive(e):
 		return
-	for e in foes(B):
-		act(B, e)
-		if check(B) != "":
-			return
+	act(B, e)
+	e.numb = 0
+	if check(B) == "" and alive(e):
+		plan(B, e, B.round + 1)
+
+## Ends the acting crew member's turn, then plays everyone else until the crew is up again.
+static func end_turn(B: Dictionary) -> void:
+	if B.over != "":
+		return
+	var u = current(B)
+	if u != null and u.side == "crew":
+		_close(B, u)
+	while check(B) == "":
+		B.turn += 1
+		if B.turn >= B.order.size():
+			next_round(B)
+			continue
+		var n = current(B)
+		if not alive(n):
+			continue
+		fx(B, {t = "turn", id = n.id, line = upcoming(B) if B.fx != null else []})
+		if n.side == "crew":
+			_open(B, n)
+			check(B)
+			if alive(n):
+				return
+		elif n.side == "foe":
+			_foe_turn(B, n)
+		else:
+			_totem_turn(B, n)
+
+static func next_round(B: Dictionary) -> void:
 	var cf := coffin(B)
 	if in_water(B, cf):
 		fx(B, {t = "say", id = cf.id, s = "Taking on water"})
 		damage(B, cf, 1, {tag = "water"})
-	if check(B) != "":
-		return
-	next_round(B)
-
-static func next_round(B: Dictionary) -> void:
+		if check(B) != "":
+			return
+	# the coffin has no turn, so its Guard lasts through the round after it was given
+	cf.guard = mini(cf.guard, cf.fresh.get("given", 0))
+	cf.fresh = {}
 	B.round += 1
 	fx(B, {t = "round", n = B.round})
 	var every := 1 if relic(B, "moondial") else 2
@@ -783,11 +829,8 @@ static func next_round(B: Dictionary) -> void:
 	B.items = B.items.filter(func(i): return i.t > 0)
 	for u in live(B):
 		u.soaked = maxi(0, u.soaked - 1)
-		u.numb = 0
-		if u.side == "foe":
-			u.guard = u.fresh.get("ward", 0)
-			u.fresh = {}
 	var held := []
+	var late := []
 	for s in B.spawns:
 		var b = unit_at(B, s.x, s.y)
 		if b != null:
@@ -795,7 +838,7 @@ static func next_round(B: Dictionary) -> void:
 			if unit_at(B, s.x, s.y) != null:
 				held.append(s)
 				continue
-		spawn_foe(B, s.kind, s.x, s.y)
+		late.append(spawn_foe(B, s.kind, s.x, s.y))
 	B.spawns = held
 	for w in B.waves:
 		if w.round == B.round + 1:
@@ -811,10 +854,13 @@ static func next_round(B: Dictionary) -> void:
 	B.waves = B.waves.filter(func(w): return w.round > B.round + 1)
 	if check(B) != "":
 		return
-	for e in foes(B):
-		plan(B, e)
-	start_turn(B)
-	check(B)
+	# whoever just crawled out goes last, so the crew always gets a turn to react
+	B.order = by_speed(B).filter(func(id): return not late.any(func(f): return f.id == id))
+	for f in late:
+		plan(B, f, B.round)
+		B.order.append(f.id)
+	B.turn = -1
+	trigger(B, "round", {round = B.round})
 
 # ---------- setup
 static func create(o: Dictionary) -> Dictionary:
@@ -822,7 +868,7 @@ static func create(o: Dictionary) -> Dictionary:
 	tiles.resize(W * H)
 	tiles.fill("floor")
 	var B := {seed = o.seed, tiles = tiles, units = [], items = [], round = 1, relics = o.relics.duplicate(), region = o.region, boss = o.boss, uid = 0, haul = [], stats = {},
-		waves = o.waves.duplicate(true), spawns = [], flood = mini(3, o.flood / 3), over = "", fx = null, depth = 0, best = 0, kills = 0, count = 0, trophies = o.get("trophies", 0), once = {}}
+		waves = o.waves.duplicate(true), spawns = [], flood = mini(3, o.flood / 3), over = "", fx = null, depth = 0, best = 0, kills = 0, count = 0, trophies = o.get("trophies", 0), once = {}, order = [], turn = -1}
 	for x in B.flood:
 		for y in H:
 			B.tiles[y * W + x] = "water"
@@ -835,7 +881,7 @@ static func create(o: Dictionary) -> Dictionary:
 		if c.gone:
 			continue
 		var p: Array = seats.pop_back()
-		spawn(B, "crew", c.cls, p[0], p[1], {cls = c.cls, ci = ci, name = c.name, race = c.race, hp = c.hp, max = c.max, curse = c.curse, skills = c.skills.duplicate(), hexes = c.hexes.duplicate(), move = Run.move_of(c), vigor = VIGOR})
+		spawn(B, "crew", c.cls, p[0], p[1], {cls = c.cls, ci = ci, name = c.name, race = c.race, hp = c.hp, max = c.max, curse = c.curse, skills = c.skills.duplicate(), hexes = c.hexes.duplicate(), move = Run.move_of(c), speed = Run.speed_of(c), vigor = VIGOR})
 	for f in o.foes:
 		if Foes.DATA[f.kind].get("boss", false):
 			var b := spawn_foe(B, f.kind, W - 2, 2)
@@ -862,11 +908,32 @@ static func create(o: Dictionary) -> Dictionary:
 				break
 	B.fx = []
 	for e in foes(B):
-		plan(B, e)
-	start_turn(B)
+		plan(B, e, 1)
+	_first_turn(B)
+	trigger(B, "round", {round = 1})
+	_open(B, current(B))
 	trigger(B, "start", {})
 	B.fx = []
 	return B
+
+## The crew starts the fight: foes quicker than all of them are caught out and miss round 1.
+static func _first_turn(B: Dictionary) -> void:
+	B.order = by_speed(B)
+	B.turn = 0
+	while current(B).side != "crew" or not alive(current(B)):
+		B.turn += 1
+
+## Brings a battle saved before turn order existed up to date.
+static func upgrade(B: Dictionary, crew_list: Array) -> void:
+	for u in B.units:
+		u.speed = 0
+		if u.side == "crew":
+			u.speed = Run.speed_of(crew_list[u.ci])
+		elif u.side == "foe":
+			u.speed = Foes.DATA[u.kind].speed
+		elif u.kind == "totem":
+			u.speed = 6
+	_first_turn(B)
 
 static func _scatter(B: Dictionary, t: String, n: int, from_x: int) -> void:
 	for tries in 80:
@@ -893,7 +960,7 @@ static func clone(B: Dictionary) -> Dictionary:
 	B.fx = f
 	return c
 
-## Damage each friend would take if the turn ended right now.
+## Damage each friend would take if every attack now on show landed, in turn order.
 static func forecast(B: Dictionary) -> Dictionary:
 	var c := clone(B)
 	var before := {}
@@ -901,8 +968,14 @@ static func forecast(B: Dictionary) -> Dictionary:
 		before[u.id] = u.hp
 		if u.side == "foe" and not u.dead and u.sin >= u.hp:
 			u.dead = true
-	for e in foes(c):
-		if e.intent != null and e.intent.p != "special":
+	var now := clampi(c.turn, 0, c.order.size())
+	for id in c.order.slice(now + 1) + c.order.slice(0, now + 1):
+		var e = by_id(c, id)
+		if not alive(e):
+			continue
+		if e.side == "crew":
+			e.guard = mini(e.guard, 10) if has(e, "oldarmour") else 0
+		elif e.side == "foe" and e.intent != null and e.intent.p != "special":
 			act(c, e)
 	var out := {}
 	for u in c.units:

@@ -19,10 +19,11 @@ const KEYWORDS := {
 	"Chain": "Chained: when a Chained foe is hurt, every other Chained foe takes half of it.",
 	"Shock": "Shock: if the target is Wet, it arcs to every Wet foe within 2 tiles, and on from there.",
 	"Wet": "Wet: standing in water, or recently soaked.",
-	"Sin": "Sin: at the end of your turn a foe takes damage equal to its Sin, ignoring armour and Guard. Then Sin drops by 1.",
+	"Sin": "Sin: at the start of its turn a foe takes damage equal to its Sin, ignoring armour and Guard. Then Sin drops by 1.",
 	"Grit": "Grit: Knights gain 1 each turn and 1 each time they are hit, up to 6.",
-	"Guard": "Guard: soaks up damage until your next turn.",
-	"Vigor": "Vigor: spent on skills. Everyone gets 2 each turn. Each skill works once per turn.",
+	"Guard": "Guard: soaks up damage until its owner's next turn. On the coffin, until the end of the next round.",
+	"Speed": "Speed: the fastest acts first each round. Ties go to your crew.",
+	"Vigor": "Vigor: spent on skills. Everyone gets 2 for their turn, plus any a friend gives them while they wait.",
 	"Hex": "Hex: a permanent change with an upside and a cost, taken when Curse reaches 10.",
 	"Curse": "Curse: at 10, that person is Hexed: changed for good. A third Hex takes them from you.",
 	"collision": "Collision: being shoved into a wall, a rock or someone else. 2 damage to foes, 1 to friends.",
@@ -33,13 +34,13 @@ const KEYWORDS := {
 	"Crowned": "Crowned: a tougher foe, with 80% more HP and 1 more damage.",
 }
 
-const KEY_COLORS := {"Shove": "e0ab41", "collision": "e0ab41", "Chain": "c9ccd6", "Shock": "f7e27a", "arc": "f7e27a", "Wet": "76c3bd", "Sin": "b48ad0", "Curse": "b48ad0", "Hex": "b48ad0", "Grit": "e39a86", "Guard": "8fc7e8", "Vigor": "f0a037", "Stun": "ffe08a", "gravestone": "bdbab0", "Armour": "bdbab0", "Crowned": "ff8a78"}
+const KEY_COLORS := {"Shove": "e0ab41", "collision": "e0ab41", "Chain": "c9ccd6", "Shock": "f7e27a", "arc": "f7e27a", "Wet": "76c3bd", "Sin": "b48ad0", "Curse": "b48ad0", "Hex": "b48ad0", "Grit": "e39a86", "Guard": "8fc7e8", "Vigor": "f0a037", "Stun": "ffe08a", "gravestone": "bdbab0", "Armour": "bdbab0", "Crowned": "ff8a78", "Speed": "9fd08a"}
 static var _re: RegEx
 
 ## Text with its keywords coloured, so it is clear which words have an explanation on hover.
 static func rich(text: String, size := 18, col := BONE, center := false) -> RichTextLabel:
 	if _re == null:
-		_re = RegEx.create_from_string("\\b(Shov(?:e|ed|es)|[Cc]ollisions?|collide|Chain(?:ed|s)?|Shock(?:s|ed|ing)?|arcs?|Wet|Sin|Curse|Hex(?:ed|es)?|Grit|Guard|Vigor|Stun(?:ned)?|gravestones?|Armour(?:ed)?|Crowned)\\b")
+		_re = RegEx.create_from_string("\\b(Shov(?:e|ed|es)|[Cc]ollisions?|collide|Chain(?:ed|s)?|Shock(?:s|ed|ing)?|arcs?|Wet|Sin|Curse|Hex(?:ed|es)?|Grit|Guard|Vigor|Stun(?:ned)?|gravestones?|Armour(?:ed)?|Crowned|Speed)\\b")
 	var out := ""
 	var at := 0
 	for m in _re.search_all(text):
@@ -250,7 +251,7 @@ static func keyword_page() -> Control:
 	g.add_theme_constant_override("h_separation", 40)
 	g.add_theme_constant_override("v_separation", 12)
 	veil.add_child(g)
-	for k in ["Vigor", "Guard", "Shove", "collision", "Sin", "gravestone", "Chain", "Stun", "Shock", "arc", "Wet", "Grit", "Curse", "Hex", "Armour", "Crowned"]:
+	for k in ["Vigor", "Guard", "Speed", "Shove", "collision", "Sin", "gravestone", "Chain", "Stun", "Shock", "arc", "Wet", "Grit", "Curse", "Hex", "Armour", "Crowned"]:
 		var t := rich(KEYWORDS[k], 18)
 		t.custom_minimum_size = Vector2(560, 0)
 		g.add_child(t)

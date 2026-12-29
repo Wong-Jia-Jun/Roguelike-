@@ -20,7 +20,7 @@ const DATA := {
 	"bottomless": {cls = "knight", name = "Bottomless Grudge", rare = true, text = "Grit has no limit, and spending it only costs you half.", gives = ["grit"], wants = ["spend"]},
 	"spikes": {cls = "knight", name = "Spiked Mail", text = "Foes that hit you take 3.", gives = [], wants = ["guard"]},
 	"standin": {cls = "knight", name = "Stand In", text = "Damage to the coffin or a friend beside you lands on you instead, reduced by 1.", gives = ["grit"], wants = ["guard"]},
-	"concussion": {cls = "knight", name = "Concussion", rare = true, text = "The first foe the crew makes collide each turn is Stunned.", gives = ["stun"], wants = ["shove"]},
+	"concussion": {cls = "knight", name = "Concussion", rare = true, text = "The first foe the crew makes collide between your turns is Stunned.", gives = ["stun"], wants = ["shove"]},
 	"stout": {cls = "knight", name = "Stout", text = "+6 max HP. Foes cannot shove or drag you.", gives = [], wants = []},
 
 	# ------------------------------------------------------------ RANGER: drags foes about and chains them together
@@ -44,14 +44,14 @@ const DATA := {
 	"spark": {cls = "mage", name = "Spark", cost = 1, aim = "unit", r = 4, who = "foe", start = true, text = "Shock 2.", gives = ["shock"], wants = ["wet"]},
 	"rain": {cls = "mage", name = "Conjure Rain", cost = 1, aim = "tile", r = 4, start = true, text = "A plus shape becomes water. Foes standing in it are Wet.", gives = ["wet"], wants = []},
 	"stormline": {cls = "mage", name = "Stormline", cost = 2, aim = "dir", text = "Every foe in a full line takes 3 as Shock, without arcs.", gives = ["shock"], wants = []},
-	"totem": {cls = "mage", name = "Storm Totem", cost = 2, aim = "tile", r = 3, free = true, text = "Raise a 3 HP totem. Each turn it Shocks the nearest foe within 3 for 2.", gives = ["shock"], wants = ["wet"]},
+	"totem": {cls = "mage", name = "Storm Totem", cost = 2, aim = "tile", r = 3, free = true, text = "Raise a 3 HP totem that acts right after you. It Shocks the nearest foe within 3 for 2.", gives = ["shock"], wants = ["wet"]},
 	"spur": {cls = "mage", name = "Spur On", cost = 0, aim = "unit", r = 4, who = "friend", text = "Give a friend 2 Vigor. It stings: they take 1.", gives = ["vigor"], wants = []},
 	"drown": {cls = "mage", name = "Drown the Sky", cost = 2, aim = "self", rare = true, text = "Every Wet foe on the field takes 6.", gives = ["shock"], wants = ["wet"]},
 	"jolt": {cls = "mage", name = "Jolt Awake", cost = 2, aim = "down", r = 3, text = "Raise a fallen friend with 6 HP, or heal a standing one 4.", gives = [], wants = []},
 	"puddlewalk": {cls = "mage", name = "Puddle Walk", cost = 1, aim = "water", r = 9, text = "Step out of any water tile. Foes beside it take Shock 1.", gives = ["shock"], wants = ["wet"]},
 	"forked": {cls = "mage", name = "Forked Tongue", text = "Each arc of a Shock deals 1 more than the last.", gives = [], wants = ["wet", "shock"]},
 	"barefoot": {cls = "mage", name = "Barefoot", text = "Water never curses you, and starting a turn in it gives 1 Vigor.", gives = ["vigor"], wants = ["wet"]},
-	"numbing": {cls = "mage", name = "Numbing", text = "Shocked foes deal 1 less this round.", gives = [], wants = ["shock"]},
+	"numbing": {cls = "mage", name = "Numbing", text = "Shocked foes deal 1 less on their next attack.", gives = [], wants = ["shock"]},
 	"feedback": {cls = "mage", name = "Feedback", text = "When a Shock hits 3 or more foes, gain 1 Vigor.", gives = ["vigor"], wants = ["wet", "shock"]},
 	"overload": {cls = "mage", name = "Overload", text = "Foes killed by Shock burst, Shocking the foes beside them for 2.", gives = ["shock"], wants = ["shock"]},
 	"conscience": {cls = "mage", name = "Burning Conscience", text = "Shock also deals half of the target's Sin.", gives = [], wants = ["sin", "shock"]},
@@ -70,7 +70,7 @@ const DATA := {
 	"guilt": {cls = "cleric", name = "Guilt by Association", text = "When a foe with Sin dies, the nearest foe inherits all of it.", gives = ["sin"], wants = ["sin"]},
 	"vigil": {cls = "cleric", name = "Vigil", text = "The crew starts each fight with 3 Guard and heals 2 after winning.", gives = ["guard"], wants = []},
 	"stern": {cls = "cleric", name = "Stern", text = "Any Sin given is increased by 1.", gives = ["sin"], wants = ["sin"]},
-	"hallowed": {cls = "cleric", name = "Hallowed Ground", text = "At the start of each turn, gravestones give 2 Sin to foes beside them.", gives = ["sin"], wants = ["stone"]},
+	"hallowed": {cls = "cleric", name = "Hallowed Ground", text = "At the start of your turn, gravestones give 2 Sin to foes beside them.", gives = ["sin"], wants = ["stone"]},
 	"burial": {cls = "cleric", name = "Instant Burial", text = "Foes killed by Sin leave a gravestone where they fell.", gives = ["stone"], wants = ["sin"]},
 	"crushing": {cls = "cleric", name = "Crushing Guilt", text = "Foes with 4 or more Sin deal 2 less.", gives = [], wants = ["sin"]},
 }
@@ -201,7 +201,8 @@ static func use(id: String, B: Dictionary, u: Dictionary, x: int, y: int, t) -> 
 					E.fx(B, {t = "zap", a = u.id, b = f.id})
 					E.damage(B, f, 3, {src = u, tag = "shock"})
 		"totem":
-			E.spawn(B, "prop", "totem", x, y, {hp = 3, max = 3, owner = u.id, name = "Storm Totem"})
+			E.spawn(B, "prop", "totem", x, y, {hp = 3, max = 3, owner = u.id, name = "Storm Totem", speed = u.speed})
+			B.order.insert(B.turn + 1, B.uid)
 		"spur":
 			E.vigor(B, t, 2)
 			E.damage(B, t, 1)
@@ -216,8 +217,9 @@ static func use(id: String, B: Dictionary, u: Dictionary, x: int, y: int, t) -> 
 			elif q != null:
 				q.down = false
 				q.hp = mini(6, q.max)
-				q.moved = true
-				q.vigor = 0
+				q.vigor = E.VIGOR
+				q.moved = false
+				q.used = []
 				E.fx(B, {t = "spawn", u = q.duplicate(true)})
 		"puddlewalk":
 			u.x = x
