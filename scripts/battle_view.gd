@@ -7,7 +7,8 @@ signal finished
 
 const TW := 112.0
 const TH := 56.0
-const ORIGIN := Vector2(571, 176)
+const MID := Vector2(627, 344)   # the middle of the field on screen; it turns about this point
+static var spin := 0.0            # how far the field is turned, in quarter turns
 
 var R: Dictionary
 var B: Dictionary
@@ -42,6 +43,9 @@ var over_id := -1      # unit whose portrait is under the mouse
 var ended := false
 var fast := false
 var fx := BattleFx.new()
+var spin_to := 0.0     # where the turn is heading
+var see := false       # the player asked to see through everyone
+var ghost := 0.0       # how faded everyone is right now, 0 to 1
 static var pace := 1.0  # tests raise this so they do not sit through every animation
 
 func setup(run: Dictionary) -> void:
@@ -53,6 +57,8 @@ func _ready() -> void:
 	# offsets too: inside the tree, anchors alone keep the old size of zero and no click ever lands
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_STOP
+	spin_to = roundf(spin)
+	spin = spin_to
 	tiles = B.tiles.duplicate()
 	for u in B.units:
 		if not u.dead:
@@ -63,7 +69,7 @@ func _ready() -> void:
 	add_child(hud)
 	line = E.upcoming(B)
 	_changed()
-	say_banner("%s" % (Foes.DATA[Data.BOSSES[R.region]].name if B.boss else "Round %d" % B.round))
+	say_banner("%s" % (Foes.DATA[Run.boss_of(R)].name if B.boss else "Round %d" % B.round))
 	if R.fights == 0 and B.round == 1:
 		show_help()
 
@@ -78,13 +84,50 @@ func say_banner(s: String) -> void:
 # ---------- geometry
 static func at(x: float, y: float, size := 1) -> Vector2:
 	var o := (size - 1) * 0.5
-	return ORIGIN + Vector2((x + o - y - o) * TW / 2, (x + y + o * 2) * TH / 2)
+	var p := Vector2(x + o - (E.W - 1) * 0.5, y + o - (E.H - 1) * 0.5).rotated(spin * PI / 2)
+	return MID + Vector2((p.x - p.y) * TW / 2, (p.x + p.y) * TH / 2)
 
 static func cell_at(p: Vector2) -> Vector2i:
-	var d := p - ORIGIN
+	var d := p - MID
 	var a := d.x / (TW / 2)
 	var b := d.y / (TH / 2)
-	return Vector2i(int(floor((a + b) / 2 + 0.5)), int(floor((b - a) / 2 + 0.5)))
+	var q := Vector2((a + b) / 2, (b - a) / 2).rotated(-spin * PI / 2) + Vector2(E.W - 1, E.H - 1) * 0.5
+	return Vector2i(int(floor(q.x + 0.5)), int(floor(q.y + 0.5)))
+
+## Turns the field a quarter to the right (1) or left (-1). Only the view turns: nothing in the fight changes.
+func turn_field(way: int) -> void:
+	if queue.is_empty() and wait <= 0 and spin == spin_to:
+		spin_to += way
+		Sfx.play("move")
+
+func see_through() -> void:
+	see = not see
+	Sfx.play("tap")
+	_hud()
+
+func _spin(dt: float) -> void:
+	if spin == spin_to:
+		return
+	spin = move_toward(spin, spin_to, dt * 3.4)
+	if spin == spin_to:
+		spin_to = fposmod(spin_to, 4.0)
+		spin = spin_to
+	for id in V:
+		V[id].pos = at(V[id].u.x, V[id].u.y, V[id].u.size)
+	floats = floats.filter(func(f): return f.t >= 0)
+	hover = pick_cell(get_local_mouse_position())
+	info_key = ""
+	if spin == spin_to:
+		_face_up()
+
+## Is this tile, or anyone standing on it, behind a boss?
+func hidden(x: int, y: int) -> bool:
+	var p := at(x, y)
+	for id in V:
+		var v: Dictionary = V[id]
+		if v.u.size > 1 and not v.gone and not E.covers(v.u, x, y) and v.pos.y > p.y and absf(p.x - v.pos.x) < 92 and p.y > v.pos.y - 205:
+			return true
+	return false
 
 func diamond(x: int, y: int, k := 0.92) -> PackedVector2Array:
 	var c := at(x, y)
@@ -92,7 +135,7 @@ func diamond(x: int, y: int, k := 0.92) -> PackedVector2Array:
 
 # ---------- state changes
 func busy() -> bool:
-	return not queue.is_empty() or wait > 0 or ended
+	return not queue.is_empty() or wait > 0 or ended or spin != spin_to
 
 func unit(id: int):
 	return E.by_id(B, id)
@@ -262,7 +305,7 @@ func pick_cell(p: Vector2) -> Vector2i:
 		return c
 	var best := c
 	var low := -1.0
-	for u in E.live(B):
+	for u in (E.live(B) if ghost < 0.5 else []):
 		var q := at(u.x, u.y, u.size)
 		var s := 1.0 if u.size == 1 else 2.3
 		if absf(p.x - q.x) < 30 * s and p.y < q.y + 14 and p.y > q.y - 84 * s and q.y > low:
@@ -278,6 +321,9 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		KEY_E, KEY_SPACE: end_turn()
 		KEY_Z: do_undo()
 		KEY_H: show_help()
+		KEY_Q: turn_field(-1)
+		KEY_R: turn_field(1)
+		KEY_F: see_through()
 		KEY_ESCAPE:
 			if help: help.queue_free(); help = null
 			skill = ""
@@ -298,6 +344,8 @@ func _process(dt: float) -> void:
 	banner_t = maxf(0, banner_t - dt)
 	dt *= 1.9 if fast else 1.0
 	fx.tick(dt)
+	_spin(dt)
+	ghost = move_toward(ghost, 1.0 if see or Input.is_key_pressed(KEY_ALT) else 0.0, dt * 6)
 	var jolt := Vector2(randf_range(-1, 1), randf_range(-1, 1)) * minf(fx.shake, 14.0) * 0.55
 	position = jolt
 	hud.position = -jolt
@@ -453,7 +501,7 @@ func _play(e: Dictionary) -> float:
 			return 0.05
 		"attack":
 			if v == null: return 0.0
-			if v.u.kind in ["ghoul", "bat", "monk", "revenant", "executioner"] and not e.cells.is_empty():
+			if v.u.kind in ["ghoul", "bat", "monk", "revenant", "executioner", "robber", "leech", "champion"] and not e.cells.is_empty():
 				var to := at(e.cells[0][0], e.cells[0][1])
 				fx.after(Rig.ACTS[Moves.FOE_POSE[v.u.kind]][1] - 0.06, func(): v.lunge = (to - v.pos).limit_length(40))
 			return Moves.attack(self, e)
@@ -496,7 +544,7 @@ func tip(id: int) -> Vector2:
 	if not V.has(id):
 		return Vector2.ZERO
 	var u: Dictionary = V[id].u
-	var d: Vector2 = {"mage": Vector2(30, -60), "ranger": Vector2(36, -20), "cleric": Vector2(34, -48), "knight": Vector2(28, -42), "archer": Vector2(36, -26), "gaoler": Vector2(38, -22), "totem": Vector2(0, -66), "king": Vector2(92, -180)}.get(u.cls if u.side == "crew" else u.kind, Vector2(20, -36))
+	var d: Vector2 = {"mage": Vector2(30, -60), "ranger": Vector2(36, -20), "cleric": Vector2(34, -48), "knight": Vector2(28, -42), "archer": Vector2(36, -26), "gaoler": Vector2(38, -22), "totem": Vector2(0, -66), "king": Vector2(92, -180), "queen": Vector2(76, -170), "butcher": Vector2(-30, -20)}.get(u.cls if u.side == "crew" else u.kind, Vector2(20, -36))
 	return foot(id) + Vector2(d.x * signf(V[id].face), d.y)
 
 func on_cell(c: Array) -> int:
@@ -663,20 +711,7 @@ func _mark(c: Array, col: Color, k := 0.9, w := 3.0) -> void:
 func _draw() -> void:
 	draw_texture_rect(UI.tex("bg_%d" % B.region), Rect2(0, -70, 1280, 720), false, Color(0.5, 0.48, 0.52))
 	draw_rect(Rect2(0, 560, 1280, 160), Color("0c080c"))
-	# floor
-	for y in E.H:
-		for x in E.W:
-			var t: String = tiles[y * E.W + x]
-			var c := at(x, y)
-			var name := "floor_%d_%d" % [B.region, (x * 7 + y * 5 + x * y) % 3]
-			var bob := 0.0
-			if t == "water":
-				name = "water"
-				bob = 3 + sin(clock * 1.7 + x + y * 0.7) * 1.5
-			elif t == "pit":
-				name = "pit"
-			var k := TW / 232.0
-			draw_texture_rect(UI.tex(name), Rect2(c.x - 132 * k, c.y - 66 * k + bob, 264 * k, 200 * k), false)
+	_floor()
 	var idle := not busy()
 	var u = unit(sel) if sel >= 0 else null
 	# foe intents
@@ -748,6 +783,8 @@ func _draw() -> void:
 				_text(p + Vector2(24, -26), str(t[2].t), 17, UI.GOLD)
 			"unit":
 				_unit(t[2])
+	if idle and ghost < 0.5:
+		_show_hidden(u)
 	for id in V:
 		if not V[id].gone and V[id].alpha > 0.5:
 			_plate(id, idle)
@@ -768,15 +805,72 @@ func _draw() -> void:
 	if banner_t > 0 and banner != "":
 		_text(Vector2(620, 92), banner, 46, Color(UI.BONE, minf(1, banner_t * 2)), "title", int(12 * minf(1, banner_t * 2)))
 
-func _unit(id: int) -> void:
+## Whatever a boss is standing in front of, drawn again over it: people, and the edges of tiles that matter.
+func _show_hidden(u) -> void:
+	for id in V:
+		var o: Dictionary = V[id].u
+		if o.size == 1 and not V[id].gone and hidden(o.x, o.y):
+			_unit(id, 0.55)
+	var edge := func(c: Array, col: Color, k: float):
+		if hidden(c[0], c[1]):
+			var p := diamond(c[0], c[1], k)
+			p.append(p[0])
+			draw_polyline(p, col, 2.5, true)
+	for f in E.foes(B):
+		if f.intent != null and not f.stun:
+			for c in E.aim(B, f, f.intent, f.x, f.y).hit:
+				edge.call(c, Color("ff7a68"), 0.84)
+	if E.alive(u):
+		for c in reach:
+			edge.call(c, Color("f3ecc0"), 0.62)
+		for c in targets:
+			edge.call(c, UI.GOLD, 0.82)
+	if E.inb(hover.x, hover.y):
+		edge.call([hover.x, hover.y], Color.WHITE, 0.98)
+
+func _floor() -> void:
+	var cells := []
+	for y in E.H:
+		for x in E.W:
+			cells.append([at(x, y), x, y])
+	cells.sort_custom(func(a, b): return a[0].y < b[0].y or (a[0].y == b[0].y and a[0].x < b[0].x))
+	var turning := spin != spin_to
+	for q in cells:
+		var x: int = q[1]
+		var y: int = q[2]
+		var c: Vector2 = q[0]
+		var t: String = tiles[y * E.W + x]
+		var name := "floor_%d_%d" % [B.region, (x * 7 + y * 5 + x * y) % 3]
+		var bob := 0.0
+		if t == "water":
+			name = "water"
+			bob = 3 + sin(clock * 1.7 + x + y * 0.7) * 1.5
+		elif t == "pit":
+			name = "pit"
+		if turning:
+			# mid-turn a tile is not a diamond, so lay just its top face on the slanted square
+			var pts := PackedVector2Array([at(x - 0.5, y - 0.5), at(x + 0.5, y - 0.5), at(x + 0.5, y + 0.5), at(x - 0.5, y + 0.5)])
+			var uv := PackedVector2Array([Vector2(132, 12) / Vector2(264, 200), Vector2(244, 66) / Vector2(264, 200), Vector2(132, 120) / Vector2(264, 200), Vector2(20, 66) / Vector2(264, 200)])
+			draw_colored_polygon(pts, Color.WHITE, uv, UI.tex(name))
+			continue
+		var k := TW / 232.0
+		draw_texture_rect(UI.tex(name), Rect2(c.x - 132 * k, c.y - 66 * k + bob, 264 * k, 200 * k), false)
+
+func _unit(id: int, veil := 1.0) -> void:
 	var v: Dictionary = V[id]
 	var u: Dictionary = v.u
 	var big: bool = u.size > 1
 	var p: Vector2 = v.pos + v.lunge
-	var h := 262.0 if big else 112.0
+	var h := 252.0 if big else 112.0
 	if u.elite: h = 134
 	if u.kind == "coffin": h = 116
 	if u.kind in ["stone", "totem"]: h = 104
+	if ghost > 0 and not v.gone and veil == 1.0:
+		# faded figures still show whose tile is whose
+		var col := UI.RED if u.side == "foe" else (UI.class_color(u.cls).lightened(0.2) if u.side == "crew" else UI.GOLD)
+		for i in u.size:
+			for j in u.size:
+				_mark([u.x + i, u.y + j], Color(col, ghost), 0.74, 4)
 	draw_set_transform(v.pos + Vector2(0, 6), 0, Vector2(1, 0.45))
 	draw_circle(Vector2.ZERO, (78.0 if big else 34.0) * (1.0 - v.sink) * clampf(1.0 - v.hop * 0.08, 0.5, 1.0), Color(0, 0, 0, 0.42 * v.alpha))
 	draw_set_transform(Vector2.ZERO)
@@ -786,7 +880,8 @@ func _unit(id: int) -> void:
 	var mod := Color(1, 1, 1, v.alpha)
 	if v.flash > 0: mod = Color(1 + v.flash * 0.7, 1 - v.flash * 0.3, 1 - v.flash * 0.35, v.alpha)
 	elif u.stun: mod = Color(0.62, 0.62, 0.78, v.alpha)
-	elif u.elite: mod = Color(1.12, 0.86, 0.8, v.alpha)
+	elif u.elite and not Foes.DATA[u.kind].get("elite", false): mod = Color(1.12, 0.86, 0.8, v.alpha)
+	mod.a *= veil * (1.0 - 0.8 * ghost)
 	var foot := p + Vector2(0, 14 + fly - v.hop * 14)
 	if u.kind == "bat": foot.y += 34
 	var c := cell_at(v.pos)
@@ -1020,6 +1115,16 @@ func _hud() -> void:
 	hp.position = Vector2(1228, 574)
 	hp.size = Vector2(40, 40)
 	hud.add_child(hp)
+	var x := 1090.0
+	for b in [["<", func(): turn_field(-1), "Turn the field left  [Q]", 40], [">", func(): turn_field(1), "Turn the field right  [R]", 40], ["See all  [F]" if see else "See tiles  [F]", see_through, "Fade everyone so every tile can be seen. Hold Alt for a quick look.", 90]]:
+		var w := UI.button(b[0], b[1], 16)
+		w.position = Vector2(x, 526)
+		w.size = Vector2(b[3], 40)
+		w.tooltip_text = b[2]
+		if b[1] == see_through and see:
+			w.add_theme_stylebox_override("normal", UI.box(UI.PANEL2, UI.GOLD))
+		hud.add_child(w)
+		x += b[3] + 4
 	# skills, bottom
 	var u = unit(sel) if sel >= 0 else null
 	if not E.alive(u):
@@ -1095,9 +1200,11 @@ func _show_info() -> void:
 			add.call(g, 15, UI.DIM)
 	elif o != null and o.side == "foe":
 		var d: Dictionary = Foes.DATA[o.kind]
-		add.call(("Crowned " if o.elite else "") + d.name, 24, UI.RED.lightened(0.2), "title")
+		add.call(Foes.full_name(o), 24, UI.RED.lightened(0.2), "title")
 		add.call("%d / %d HP%s" % [o.hp, o.max, ". Armour %d" % o.armor if o.armor else ""], 17, UI.BONE, "bold")
 		add.call(d.text)
+		if o.boss:
+			add.call(Foes.HEAVY, 15, UI.DIM.lightened(0.2))
 		if o.stun:
 			add.call("Stunned: it will do nothing.", 17, UI.TEAL)
 		elif o.intent == null:
@@ -1158,7 +1265,8 @@ func _states(o: Dictionary) -> Array:
 	if o.armor: out.append("Armour %d: takes %d off every hit, down to 1." % [o.armor, o.armor])
 	if o.cls == "knight": out.append("Grit %d: spent by Knight skills for damage." % o.grit)
 	if o.side == "crew": out.append("Curse %d of 10: at 10 they are Hexed, changed for good." % o.curse)
-	if o.elite: out.append("Crowned: more HP, and 1 more damage.")
+	if o.get("gift", "") != "": out.append("%s: %s" % [Foes.TRAITS[o.gift].name, Foes.TRAITS[o.gift].text])
+	if o.elite: out.append("Elite: 1 more damage." if Foes.DATA[o.kind].get("elite", false) else "Crowned: more HP, and 1 more damage.")
 	return out
 
 func _when(o: Dictionary) -> String:
@@ -1192,6 +1300,7 @@ func show_help() -> void:
 		["m_shove", "Attacks move with the attacker. Shove a foe and it may hit its friend instead, or step into a pit."],
 		["m_vigor", "Turns run fastest first, shown along the top. On their turn, crew can move once, spend 2 Vigor, and use each skill once. Hover a target to see exactly what will happen."],
 		["m_chain", "Skills feed each other. Chain foes together, soak them, pile on Sin, then hurt just one."],
+		["n_event", "Something in the way? Q and R turn the field. F fades everyone, or hold Alt for a quick look."],
 		["m_water", "Water creeps in from behind. Crates vanish after a few rounds. Do not dawdle."]]:
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 16)

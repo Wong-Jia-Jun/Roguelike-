@@ -22,6 +22,8 @@ const POSE := {
 const FOE_POSE := {
 	"ghoul": "bite", "archer": "shoot", "bloater": "swell", "bat": "swoop", "monk": "swing", "censer": "swoop", "hog": "bash", "warden": "ring",
 	"gaoler": "pull", "executioner": "smash", "widow": "bite", "revenant": "swing", "sexton": "dig", "choir": "sing", "king": "swing",
+	"robber": "swing", "leech": "bite", "mortar": "cast", "drummer": "drum", "butcher": "pull", "angler": "bite", "icon": "shout", "jester": "spin",
+	"champion": "swing", "mare": "kick", "bishop": "shout", "queen": "point",
 }
 
 static func _fly(a: Vector2, b: Vector2, speed := 760.0) -> float:
@@ -182,8 +184,13 @@ static func attack(v: BattleView, e: Dictionary) -> float:
 		aim = BattleView.at(e.path[-1][0], e.path[-1][1])
 	var body := aim - Vector2(0, 34)
 	var pose: String = FOE_POSE.get(u.kind, "bite")
+	var look: String = e.get("look", "")
+	if look == "rush":
+		pose = "dash"
+	elif u.kind == "butcher" and p == "sweep":
+		pose = "smash"
 	if p == "call":
-		pose = {king = "call", choir = "sing", sexton = "dig"}.get(u.kind, "swell")
+		pose = {king = "call", choir = "sing", sexton = "dig", queen = "call", mare = "shout"}.get(u.kind, "swell")
 	elif p == "kneel":
 		pose = "shout"
 	var h := v.perform(me, pose, aim)
@@ -198,6 +205,15 @@ static func attack(v: BattleView, e: Dictionary) -> float:
 	if p == "kneel":
 		on.call(func(): fx.ring(foot, 300, RED, 0.6, {w = 10.0}); fx.slash(foot - Vector2(0, 40), PI, 190, RED, {sweep = 4.5, life = 0.45}); fx.shake = 16)
 		return h + 0.05
+	if p == "drum" or p == "bless":
+		var col := RED if p == "drum" else GOLD
+		on.call(func():
+			for i in 3: fx.ring(foot - Vector2(0, 30), 170, col, 0.55, {delay = i * 0.13, w = 5.0})
+			for id in v.V:
+				if id != me and v.V[id].u.side == "foe" and not v.V[id].gone:
+					fx.burst(v.chest(id), col, 7, 60, {size = 4.0, life = 0.7, up = 90.0})
+			fx.shake = 5)
+		return h + 0.15
 	if p == "zone":
 		var n := cells.size()
 		var last := 0.0
@@ -212,11 +228,22 @@ static func attack(v: BattleView, e: Dictionary) -> float:
 					if i % 2 == 0 or n < 14:
 						fx.after(h + randf() * 0.12, func(): fx.shot("fx_note", foot - Vector2(0, 150), c - Vector2(0, 10), 0.24, {size = 34.0, spin = 3.0, arc = 50.0, hit = func(): fx.ring(c, 40, TEAL, 0.35, {w = 4.0})}))
 						last = 0.3
+				"mare":
+					fx.after(h + late, func(): fx.dust(c, 4); fx.burst(c, DIRT, 2, 80, {tex = "fx_dirt", size = 8.0, life = 0.5, up = 160.0, g = 700.0, floor = c.y + 10}))
+				"bishop":
+					fx.after(h + late, func(): fx.splash(c, 9 if look == "wave" else 6); fx.ring(c, 44, TEAL, 0.4, {w = 5.0}))
+				"queen":
+					fx.after(h + late, func(): fx.slash(c - Vector2(0, 16), randf() * TAU, 40, PURPLE, {sweep = 2.2, life = 0.32}); fx.burst(c - Vector2(0, 20), Color("a32a33"), 4, 90, {kind = "shard", size = 5.0, life = 0.7, up = 90.0, g = 260.0, floor = c.y + 10}))
+				"angler":
+					fx.after(h + late, func(): fx.glow(c, 46, Color("ffe9a0"), 0.35); fx.ring(c, 38, TEAL, 0.35))
+				"jester":
+					fx.after(h, func(): fx.shot("fx_arrow", foot - Vector2(0, 46), c - Vector2(0, 24), 0.1 + late, {size = 26.0, hit = func(): fx.burst(c - Vector2(0, 20), BONE, 4, 130, {kind = "spark", size = 3.0, life = 0.25})}))
+					last = 0.2
 				_:
 					fx.after(h + late, func(): fx.beam(c, GOLD, 0.42, 30); fx.ring(c, 42, GOLD, 0.35))
 		on.call(func(): fx.shake = 12)
 		return h + last * 0.7 + 0.04
-	match u.kind:
+	match "gaoler" if p == "hook" else str(u.kind):
 		"archer":
 			var d := _fly(tip, body)
 			on.call(func(): fx.shot("fx_arrow", tip, body, d, {size = 40.0}))
@@ -225,6 +252,17 @@ static func attack(v: BattleView, e: Dictionary) -> float:
 			var d := 0.34
 			on.call(func(): fx.shot("fx_ember", foot - Vector2(0, 40), aim, d, {arc = 110.0, size = 36.0, trail = Color("f0a037"), spin = 7.0}))
 			fx.after(h + d, func(): fx.burst(aim, Color("f0a037"), 10, 190, {size = 5.0, life = 0.45, up = 80.0, g = 380.0}); fx.splash(aim); fx.shake = 6)
+			return h + d
+		"mortar":
+			on.call(func(): fx.shot("fx_ember", foot - Vector2(0, 80), aim, 0.42, {arc = 170.0, size = 40.0, trail = GOO, spin = 6.0}))
+			fx.after(h + 0.42, func():
+				for c in cells: fx.burst(BattleView.at(c[0], c[1]) - Vector2(0, 8), GOO, 6, 130, {tex = "fx_goo", size = 9.0, life = 0.5, up = 90.0, g = 420.0})
+				fx.ring(aim, 110, GOO, 0.4)
+				fx.shake = 8)
+			return h + 0.42
+		"queen":
+			var d := _fly(tip, body, 620)
+			on.call(func(): fx.shot("fx_skull", tip, body, d, {arc = 50.0, size = 46.0, trail = PURPLE, hit = func(): fx.rune(aim, 60, PURPLE, 0.6); fx.shake = 9}))
 			return h + d
 		"gaoler":
 			var d := _fly(tip, body, 850)
@@ -243,7 +281,7 @@ static func attack(v: BattleView, e: Dictionary) -> float:
 				for i in 3: fx.ring(foot - Vector2(0, 40), 130, GOLD, 0.5, {delay = i * 0.08, w = 4.0})
 				fx.burst(body, GOLD, 8, 200, {kind = "spark", size = 3.5, life = 0.3})
 				fx.shake = 6)
-		"executioner":
+		"executioner", "butcher", "champion":
 			on.call(func():
 				fx.slash(foot - Vector2(0, 30), ang, 128, Color("f4eee4"), {sweep = 2.7, life = 0.4})
 				fx.shake = 12)
@@ -274,9 +312,9 @@ static func wound(fx: BattleFx, u: Dictionary, p: Vector2, tag: String, big: boo
 		fx.burst(p, Color("8d8b84"), n, 170, {tex = "fx_shard", size = 7.0, life = 0.5, up = 60.0, g = 500.0})
 	elif u.side == "coffin":
 		fx.burst(p, Color("7a4a2a"), n, 180, {kind = "shard", size = 6.0, life = 0.6, up = 90.0, g = 560.0})
-	elif u.kind in ["archer", "widow", "king", "bat"]:
+	elif u.kind in ["archer", "widow", "king", "bat", "mare", "drummer", "mortar"]:
 		fx.burst(p, BONE, n, 180, {kind = "shard", size = 5.0, life = 0.5, up = 80.0, g = 560.0})
-	elif u.kind in ["bloater", "ghoul"]:
+	elif u.kind in ["bloater", "ghoul", "butcher", "leech"]:
 		fx.burst(p, GOO, n, 170, {size = 4.5, life = 0.5, up = 70.0, g = 560.0})
 	else:
 		fx.burst(p, Color("b3262c"), n, 170, {size = 4.0, life = 0.5, up = 80.0, g = 600.0})

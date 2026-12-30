@@ -249,7 +249,7 @@ func map_screen() -> void:
 					for k in 9:
 						if k % 2 == 0:
 							m.draw_line(a.lerp(b, 0.1 + k * 0.09), a.lerp(b, 0.17 + k * 0.09), Color("5a2230") if hot else Color("8f7a55"), 6 if hot else 4, true))
-	var names := {fight = "Fight", elite = "Crowned foe", vault = "Locked chapel: loot or fight", event = "Something odd", camp = "Camp", shop = "Pardoner", boss = Foes.DATA[Data.BOSSES[R.region]].name}
+	var names := {fight = "Fight", elite = "Elite foe", vault = "Locked chapel: loot or fight", event = "Something odd", camp = "Camp", shop = "Pardoner", boss = Foes.DATA[Run.boss_of(R)].name}
 	for l in R.map.size():
 		for i in R.map[l].size():
 			var n: Dictionary = R.map[l][i]

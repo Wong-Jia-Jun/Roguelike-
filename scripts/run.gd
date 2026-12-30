@@ -33,9 +33,15 @@ static func candidates(o: Dictionary) -> Array:
 
 static func start(run_seed: int, crew: Array) -> Dictionary:
 	var R := {seed = run_seed, crew = crew, relics = [], gold = 20, coffin = {hp = 16, max = 16}, region = 0, map = [], at = [-1, 0], flood = 0,
-		queue = [], battle = null, node = "", trophies = 0, over = "", fights = 0, kills = 0, best = 0, seen = [], bark = ""}
+		queue = [], battle = null, node = "", trophies = 0, over = "", fights = 0, kills = 0, best = 0, seen = [], bark = "", bosses = []}
+	for two in Data.BOSSES:
+		R.bosses.append(E.pick(R, two))
 	enter_region(R)
 	return R
+
+## Which boss waits at the end of this level. Runs saved before there was a choice get the first of each.
+static func boss_of(R: Dictionary) -> String:
+	return R.bosses[R.region] if R.has("bosses") else Data.BOSSES[R.region][0]
 
 static func active_crew(R: Dictionary) -> Array:
 	return R.crew.filter(func(c): return not c.gone)
@@ -116,7 +122,7 @@ static func begin_fight(R: Dictionary, kind: String) -> void:
 	var foes := []
 	var waves := []
 	if kind == "boss":
-		foes.append({kind = Data.BOSSES[r]})
+		foes.append({kind = boss_of(R)})
 		for i in [2, 3, 3][r]:
 			foes.append({kind = E.pick(R, pool)})
 		for k in range(3, 21, 2):
@@ -124,7 +130,10 @@ static func begin_fight(R: Dictionary, kind: String) -> void:
 	else:
 		var n: int = [4, 5, 5][r] + (1 if layer >= 2 else 0)
 		if kind == "elite" or kind == "vault":
-			foes.append({kind = E.pick(R, pool.filter(func(k): return k != "widow")), elite = true})
+			if kind == "elite" and E.rnd(R) < 0.7:
+				foes.append({kind = E.pick(R, Foes.ELITES[r]), elite = true})
+			else:
+				foes.append({kind = E.pick(R, pool.filter(func(k): return k != "widow" and k != "robber")), elite = true, gift = E.pick(R, Foes.TRAITS.keys())})
 			n -= 1
 		for i in n:
 			foes.append({kind = E.pick(R, pool)})
@@ -148,7 +157,7 @@ static func begin_fight(R: Dictionary, kind: String) -> void:
 	R.node = kind
 	R.seed = (R.seed * 31 + 7) & 0x7fffffff
 	R.battle = E.create({seed = R.seed, region = r, boss = kind == "boss", foes = foes, waves = waves, crates = crates, relics = R.relics, coffin = R.coffin, crew = R.crew,
-		flood = R.flood, trophies = R.trophies, boss_hp = (R.coffin.max - R.coffin.hp) * 2 if kind == "boss" and r == 2 else 0})
+		flood = R.flood, trophies = R.trophies, boss_hp = (R.coffin.max - R.coffin.hp) * 2 if kind == "boss" and boss_of(R) == "king" else 0})
 
 ## Call once R.battle.over is set. Brings the crew home and queues the spoils.
 static func finish_fight(R: Dictionary) -> void:
