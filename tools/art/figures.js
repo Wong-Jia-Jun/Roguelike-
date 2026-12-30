@@ -87,4 +87,6 @@ const PROPS = {
   crate: () => S('M70,240h180v96h-180Z', '#7a5330', { in: L('M70,272h180M110,240v96M210,240v96', 6, '#4c2c18') }) + S('M62,240q10,-66 98,-68q90,2 98,68Z', '#8a5a30', { in: L('M108,174v66M212,174v66', 8, '#c9a24a') }) + S('M142,232h36v40h-36Z', '#d9a93b', { w: 6, in: F(el(160, 248, 6)) }) + L('M70,210l-16,-14M250,206l18,-14M160,160v-20', 6, '#f1d56b'),
 };
 const LIDS = { ghoul: '#a9ad92', bloater: '#b5ac70', bat: '#6f4a63', monk: '#2b3a38', censer: '#b38c3c', hog: '#8d6858', warden: '#2a2228', executioner: '#3d3038', sexton: '#a98a70', choir: '#2b3a38' };
+const later = require('./newcomers')({ P, S, L, F, M, T, el, eye, mix, skull, bone });
+Object.assign(FOES, later.FOES); Object.assign(BOSS, later.BOSS); Object.assign(LIDS, later.LIDS);
 module.exports = { P, LIDS, CREW_PARTS, crewHead, crew, RACES, CLASSES, FOES, BOSS, PROPS, skull, bone };

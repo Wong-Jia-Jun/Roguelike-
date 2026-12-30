@@ -225,6 +225,13 @@ static func die(B: Dictionary, t: Dictionary, c := {}) -> void:
 		for m in crew(B):
 			curse(B, m, 1)
 		return
+	if t.get("gift", "") == "restless" and not t.get("rose", false) and c.get("tag", "") != "fall":
+		t.rose = true
+		t.hp = t.max / 2
+		t.sin = 0
+		fx(B, {t = "heal", id = t.id, n = t.hp, hp = t.hp})
+		fx(B, {t = "say", id = t.id, s = "Gets back up"})
+		return
 	t.dead = true
 	t.hp = 0
 	t.intent = null
@@ -364,8 +371,8 @@ static func shove(B: Dictionary, u: Dictionary, dx: int, dy: int, n: int, src, s
 	return moved
 
 static func toward(u: Dictionary, to: Dictionary) -> Array:
-	var dx: int = to.x - u.x
-	var dy: int = to.y - u.y
+	var dx: int = clampi(u.x, to.x, to.x + to.size - 1) - u.x
+	var dy: int = clampi(u.y, to.y, to.y + to.size - 1) - u.y
 	return [signi(dx), 0] if absi(dx) >= absi(dy) else [0, signi(dy)]
 
 static func pull(B: Dictionary, u: Dictionary, to: Dictionary, n: int, src) -> int:
@@ -413,13 +420,14 @@ static func spawn(B: Dictionary, side: String, kind: String, x: int, y: int, ext
 	fx(B, {t = "spawn", u = u.duplicate(true)})
 	return u
 
-static func spawn_foe(B: Dictionary, kind: String, x: int, y: int, elite := false) -> Dictionary:
+static func spawn_foe(B: Dictionary, kind: String, x: int, y: int, elite := false, gift_ := "") -> Dictionary:
 	var d: Dictionary = Foes.DATA[kind]
 	var hp: int = d.hp
-	if elite:
+	var named: bool = d.get("elite", false)
+	if elite and not named:
 		hp = int(round(hp * 1.8))
-	return spawn(B, "foe", kind, x, y, {hp = hp, max = hp, armor = d.get("armor", 0), fly = d.get("fly", false), size = d.get("size", 1),
-		boss = d.get("boss", false), anchored = d.get("anchored", false), elite = elite, name = d.name, speed = d.speed})
+	return spawn(B, "foe", kind, x, y, {hp = hp, max = hp, armor = d.get("armor", 0) + (2 if gift_ == "plated" else 0), gift = gift_, fly = d.get("fly", false), size = d.get("size", 1),
+		boss = d.get("boss", false), anchored = d.get("anchored", false), elite = elite or named, name = d.name, speed = d.speed + (3 if gift_ == "swift" else 0)})
 
 static func nearest_free(B: Dictionary, x: int, y: int) -> Array:
 	for r in 12:
@@ -439,6 +447,16 @@ static func reach(B: Dictionary, u: Dictionary, pts: int, came := {}) -> Array:
 	while not q.is_empty():
 		var c: Array = q.pop_front()
 		if c[2] >= pts:
+			continue
+		if u.size > 1:
+			for d in DIRS:
+				var bx: int = c[0] + d[0]
+				var by: int = c[1] + d[1]
+				if not seen.has(by * W + bx) and fits(B, u, bx, by):
+					seen[by * W + bx] = true
+					came[by * W + bx] = c[1] * W + c[0]
+					q.append([bx, by, c[2] + 1])
+					out.append([bx, by, c[2] + 1])
 			continue
 		for d in DIRS:
 			var nx: int = c[0] + d[0]
@@ -460,6 +478,21 @@ static func reach(B: Dictionary, u: Dictionary, pts: int, came := {}) -> Array:
 				out.append([nx, ny, c[2] + 1])
 	return out
 
+## Room for something big. Bone piles do not stop it.
+static func fits(B: Dictionary, u: Dictionary, x: int, y: int) -> bool:
+	for i in u.size:
+		for j in u.size:
+			if not inb(x + i, y + j) or tile(B, x + i, y + j) == "pit" or unit_at(B, x + i, y + j, u.id) != null:
+				return false
+	return true
+
+static func _trample(B: Dictionary, u: Dictionary, x: int, y: int) -> void:
+	for i in u.size:
+		for j in u.size:
+			if tile(B, x + i, y + j) == "rock":
+				B.tiles[(y + j) * W + x + i] = "floor"
+				fx(B, {t = "tile", x = x + i, y = y + j, to = "floor"})
+
 ## The tiles walked through to get to (x, y), for the screen to show.
 static func route(B: Dictionary, u: Dictionary, pts: int, x: int, y: int) -> Array:
 	var came := {}
@@ -472,10 +505,13 @@ static func route(B: Dictionary, u: Dictionary, pts: int, x: int, y: int) -> Arr
 	return out
 
 static func walk(B: Dictionary, u: Dictionary, pts: int, x: int, y: int) -> void:
-	var path := route(B, u, pts, x, y) if B.fx != null else []
+	var path := route(B, u, pts, x, y) if B.fx != null or u.size > 1 else []
 	u.x = x
 	u.y = y
 	fx(B, {t = "move", how = "walk", id = u.id, x = x, y = y, path = path})
+	if u.size > 1:
+		for c in path:
+			_trample(B, u, c[0], c[1])
 
 static func move_crew(B: Dictionary, u: Dictionary, x: int, y: int) -> bool:
 	if not alive(u) or u.moved:
@@ -626,13 +662,15 @@ static func aim(B: Dictionary, e: Dictionary, it, x: int, y: int) -> Dictionary:
 			var m = by_id(B, it.mark)
 			if alive(m) and absi(m.x - x) + absi(m.y - y) <= it.r:
 				hit.append([m.x, m.y])
+		"mortar":
+			hit = plus(x + it.dx, y + it.dy)
 		"zone":
-			hit = it.cells.duplicate()
+			hit = it.cells.map(func(c): return [x + c[0], y + c[1]]) if it.get("rel", false) else it.cells.duplicate()
 	hit = hit.filter(func(c): return inb(c[0], c[1]))
 	return {path = path, hit = hit}
 
 static func options(B: Dictionary, e: Dictionary, x: int, y: int) -> Array:
-	var a: Dictionary = Foes.DATA[e.kind].atk
+	var a: Dictionary = Foes.atk_of(e)
 	var out := []
 	var base := {p = a.p, dmg = a.dmg, r = a.get("r", 1)}
 	match a.p:
@@ -641,7 +679,7 @@ static func options(B: Dictionary, e: Dictionary, x: int, y: int) -> Array:
 				out.append(base.merged({dx = d[0], dy = d[1]}))
 		"burst":
 			out.append(base)
-		"lob":
+		"lob", "mortar":
 			for m in live(B):
 				var d := absi(m.x - x) + absi(m.y - y)
 				if is_friend(m) and d >= 2 and d <= a.r:
@@ -658,7 +696,7 @@ static func plan(B: Dictionary, e: Dictionary, for_round: int) -> void:
 		return
 	var want_coffin := rnd(B) < 0.45
 	var best := {}
-	var spots := reach(B, e, Foes.DATA[e.kind].move)
+	var spots := reach(B, e, Foes.move_of(e))
 	for c in spots:
 		for o in options(B, e, c[0], c[1]):
 			var s := 0.0
@@ -689,7 +727,7 @@ static func plan(B: Dictionary, e: Dictionary, for_round: int) -> void:
 	if best.is_empty():
 		return
 	if best.c[0] != e.x or best.c[1] != e.y:
-		walk(B, e, Foes.DATA[e.kind].move, best.c[0], best.c[1])
+		walk(B, e, Foes.move_of(e), best.c[0], best.c[1])
 	e.intent = best.o
 
 static func act(B: Dictionary, e: Dictionary) -> void:
@@ -713,19 +751,92 @@ static func act(B: Dictionary, e: Dictionary) -> void:
 		e.x = c[0]
 		e.y = c[1]
 		fx(B, {t = "move", how = "dash", id = e.id, x = e.x, y = e.y})
-	fx(B, {t = "attack", id = e.id, p = it.p, cells = a.hit, path = a.path})
+	var victims := units_in(B, a.hit) # before anyone is thrown clear
+	if it.has("surface"):
+		_surface(B, e, it)
+	fx(B, {t = "attack", id = e.id, p = it.p, cells = a.hit, path = a.path, look = "wave" if it.has("surface") else ("rush" if it.has("dash") else "")})
 	var d: Dictionary = Foes.DATA[e.kind]
-	for t in units_in(B, a.hit):
+	var took := 0
+	for t in victims:
 		if t.id == e.id:
 			continue
-		damage(B, t, dmg, {foe = e, tag = "foe"})
+		took += damage(B, t, mini(dmg, Foes.LID) if e.boss and t.side == "coffin" else dmg, {foe = e, tag = "foe"})
+		if it.has("curse"):
+			curse(B, t, it.curse)
 		if it.p == "hook":
 			pull(B, t, e, 3, e)
 		if it.has("push"):
-			shove(B, t, it.push[0], it.push[1], 1, e)
+			var to: Array = it.push if it.push is Array else [0, 0]
+			var far: int = it.get("force", 1)
+			match str(it.push):
+				"in":
+					pull(B, t, e, it.force, e)
+				"away":
+					to = toward(t, e).map(func(k): return -k)
+				"side":
+					# out of the lane by the nearer edge
+					var mid := Vector2(e.x + 0.5, e.y + 0.5)
+					to = [0, 1 if t.y > mid.y else -1] if it.dash[0] != 0 else [1 if t.x > mid.x else -1, 0]
+					if not inb(t.x + to[0], t.y + to[1]):
+						to = [-to[0], -to[1]] # a wall that way: out the other side instead
+						far = 2
+			shove(B, t, to[0], to[1], far, e)
 		elif d.has("atk") and d.atk.has("push") and it.p in ["melee", "charge", "line"]:
 			shove(B, t, it.dx, it.dy, d.atk.push, e)
-	Foes.after(B, e, it, a.hit)
+	if it.has("dash") and alive(e):
+		_rush(B, e, it.dash)
+	Foes.after(B, e, it, a.hit, took)
+
+## A boss charging: as far as it fits, over pits and through bone piles.
+static func _rush(B: Dictionary, e: Dictionary, d: Array) -> void:
+	var to := []
+	for i in range(1, W):
+		var nx: int = e.x + d[0] * i
+		var ny: int = e.y + d[1] * i
+		if not inb(nx, ny) or not inb(nx + e.size - 1, ny + e.size - 1):
+			break
+		if range(e.size).any(func(a): return range(e.size).any(func(b): return unit_at(B, nx + a, ny + b, e.id) != null)):
+			break
+		if fits(B, e, nx, ny):
+			to = [nx, ny]
+	if to.is_empty():
+		return
+	while e.x != to[0] or e.y != to[1]:
+		e.x += d[0]
+		e.y += d[1]
+		_trample(B, e, e.x, e.y)
+	fx(B, {t = "move", how = "dash", id = e.id, x = e.x, y = e.y})
+
+## Comes up out of the floor somewhere else, throwing off whoever was standing there.
+static func _surface(B: Dictionary, e: Dictionary, it: Dictionary) -> void:
+	var x: int = it.surface[0]
+	var y: int = it.surface[1]
+	var there := {x = x, y = y, size = e.size, id = e.id}
+	for u in live(B):
+		if u.id == e.id or not range(e.size * e.size).any(func(k): return covers(u, x + k % 2, y + k / 2)):
+			continue
+		if u.size > 1 or u.anchored:
+			return
+		# to the nearest free tile outside
+		var best := []
+		var low := 99
+		for c in range(W * H):
+			var cx := c % W
+			var cy := c / W
+			if open_at(B, cx, cy) and not covers(there, cx, cy) and absi(cx - u.x) + absi(cy - u.y) < low:
+				low = absi(cx - u.x) + absi(cy - u.y)
+				best = [cx, cy]
+		if best.is_empty():
+			return
+		u.x = best[0]
+		u.y = best[1]
+		fx(B, {t = "move", how = "leap", id = u.id, x = u.x, y = u.y})
+	if not fits(B, e, x, y):
+		return
+	e.x = x
+	e.y = y
+	_trample(B, e, x, y)
+	fx(B, {t = "move", how = "splash", id = e.id, x = x, y = y})
 
 # ---------- round flow
 static func check(B: Dictionary) -> String:
@@ -851,7 +962,8 @@ static func next_round(B: Dictionary) -> void:
 	for s in B.spawns:
 		var b = unit_at(B, s.x, s.y)
 		if b != null:
-			damage(B, b, 2, {tag = "foe"})
+			if not b.boss:
+				damage(B, b, 2, {tag = "foe"})
 			if unit_at(B, s.x, s.y) != null:
 				held.append(s)
 				continue
@@ -914,7 +1026,7 @@ static func create(o: Dictionary) -> Dictionary:
 			var x := rint(B, mini(W - 2, cx + 3), W - 1)
 			var y := rint(B, 0, H - 1)
 			if open_at(B, x, y):
-				spawn_foe(B, f.kind, x, y, f.get("elite", false))
+				spawn_foe(B, f.kind, x, y, f.get("elite", false), f.get("gift", ""))
 				break
 	for kind in o.crates:
 		for i in 80:
@@ -992,7 +1104,7 @@ static func forecast(B: Dictionary) -> Dictionary:
 			continue
 		if e.side == "crew":
 			e.guard = mini(e.guard, 10) if has(e, "oldarmour") else 0
-		elif e.side == "foe" and e.intent != null and e.intent.p != "special":
+		elif e.side == "foe" and e.intent != null and (e.intent.p != "special" or e.intent.get("sure", false)):
 			act(c, e)
 	var out := {}
 	for u in c.units:

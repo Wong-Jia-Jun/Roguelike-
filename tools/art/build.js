@@ -1,9 +1,9 @@
-// Renders every drawing to assets/sprites: node tools/art/build.js   (needs playwright)
+// Renders every drawing to assets/sprites: node tools/art/build.js [name,name]   (needs playwright)
 const { chromium } = require('playwright'), fs = require('fs'), path = require('path');
 const { svg } = require('./ink'), f = require('./figures'), sc = require('./scenes');
 const out = path.join(__dirname, '../../assets/sprites'); fs.mkdirSync(out, { recursive: true });
 const only = process.argv[2];
-const jobs = []; const add = (name, w, h, body, o) => { if (!only || name.includes(only)) jobs.push({ name, w, h, body: body.replace(/\|[^|<>]*\|/g, ''), o }); };
+const jobs = []; const add = (name, w, h, body, o) => { if (!only || only.split(',').some((o) => name.includes(o))) jobs.push({ name, w, h, body: body.replace(/\|[^|<>]*\|/g, ''), o }); };
 for (const c in f.CLASSES) for (const r in f.RACES) add(`${c}_${r}`, 384, 416, f.crew(c, r), { vb: '-26 -20 384 416' });
 for (const k in f.FOES) add(k, 384, 416, f.FOES[k](), { vb: '-32 -20 384 416' });
 for (const k in f.PROPS) add(k, 384, 416, f.PROPS[k](), { vb: '-32 -20 384 416' });

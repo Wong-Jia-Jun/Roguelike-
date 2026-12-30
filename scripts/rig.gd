@@ -12,7 +12,7 @@ const FLOATS := ["bat", "censer", "revenant"]
 const ACTS := {
 	"swing": [0.62, 0.30], "smash": [0.78, 0.42], "bash": [0.5, 0.22], "spin": [0.7, 0.3], "brace": [0.6, 0.18], "shout": [0.8, 0.25], "kick": [0.5, 0.22],
 	"shoot": [0.62, 0.32], "cast": [0.72, 0.34], "call": [0.95, 0.46], "point": [0.6, 0.26], "pull": [0.6, 0.2], "dash": [0.45, 0.05],
-	"bite": [0.55, 0.25], "swoop": [0.6, 0.26], "swell": [0.7, 0.36], "ring": [0.8, 0.3], "sing": [1.0, 0.35], "dig": [0.9, 0.45],
+	"bite": [0.55, 0.25], "swoop": [0.6, 0.26], "swell": [0.7, 0.36], "ring": [0.8, 0.3], "sing": [1.0, 0.35], "dig": [0.9, 0.45], "drum": [0.95, 0.2],
 }
 static var _tex := {}
 
@@ -51,7 +51,7 @@ static func idle(kind: String, clock: float, id: int) -> Dictionary:
 			p.up.sy = 1.0 + b * 0.035
 			p.root.sx = 1.0 - b * 0.02
 			p.parts.head[2] = -b * 5.0
-		"monk", "revenant":
+		"monk", "revenant", "jester":
 			p.up.rot = sin(t * 1.3) * 0.03
 		"widow":
 			for i in 6:
@@ -61,6 +61,23 @@ static func idle(kind: String, clock: float, id: int) -> Dictionary:
 		"choir":
 			for i in 8:
 				p.parts["head%d" % i] = [sin(t * 1.6 + i * 0.9) * 0.09, 0.0, sin(t * 2.1 + i * 1.7) * 6.0]
+		"mare":
+			p.parts.head[0] = sin(t * 1.6) * 0.06
+			p.parts.back = [0.0, 0.0, b * 1.5]
+			p.parts.leg1 = [maxf(0.0, sin(t * 1.1) - 0.8) * -1.6, 0.0, 0.0] # pawing the ground
+		"angler":
+			p.up.y = -6.0 + sin(t * 1.9) * 7.0
+			p.parts.orb[2] = 0.0
+		"icon":
+			p.up = {rot = 0.0, y = 0.0, sy = 1.0}
+			p.parts.orb = [t * 0.12, 0.0, 0.0]
+			p.parts.head[2] = b * 2.0
+		"bishop":
+			p.up.rot = sin(t * 0.9) * 0.025
+			p.parts.armR[0] *= 0.6
+		"queen":
+			p.up.rot = sin(t * 0.8) * 0.02
+			p.parts.back[0] = sin(t * 1.1 - 0.5) * 0.025
 		"coffin", "stone":
 			p.up = {rot = 0.0, y = 0.0, sy = 1.0}
 	return p
@@ -80,7 +97,12 @@ static func walk(p: Dictionary, kind: String, step: float, k := 1.0) -> void:
 	p.root.y -= bob * 13.0 * k
 	p.root.rot += (0.05 + sin(c) * 0.045) * k
 	p.root.sy *= 1.0 + (bob - 0.5) * 0.05 * k
-	if kind == "widow":
+	if kind == "mare":
+		var i := 0
+		for leg in ["legL", "leg0", "leg1", "legR"]:
+			_add(p, leg, sin(c + [0.0, 1.2, PI, PI + 1.2][i]) * 0.5 * k, 0.0, -maxf(0.0, cos(c + i * 1.6)) * 20.0 * k)
+			i += 1
+	elif kind == "widow":
 		for i in 6:
 			_add(p, "leg%d" % i, sin(c * 1.5 + i * 2.1) * 0.3 * k)
 	else:
@@ -188,6 +210,12 @@ static func act(p: Dictionary, kind: String, name: String, t: float) -> void:
 			_add(p, "armL", 1.3 * snap)
 			_add(p, "armR", -1.3 * snap)
 			_add(p, "head", 0.0, 0.0, 10.0 * wind - 24.0 * snap)
+		"drum":
+			var beat := sin(t * 34.0)
+			_add(p, "armR", 0.34 * maxf(0.0, beat), 0.0, 34.0 * maxf(0.0, beat))
+			_add(p, "armL", -0.34 * maxf(0.0, -beat), 0.0, 34.0 * maxf(0.0, -beat))
+			_add(p, "head", 0.08 * beat, 0.0, -5.0 * absf(beat))
+			p.root.sy *= 1.0 + 0.04 * beat
 		"ring":
 			_add(p, "armR", -0.7 * wind + 0.6 * snap)
 			_add(p, "clapper", sin(t * 28.0) * 0.6 * snap)

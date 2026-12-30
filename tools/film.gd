@@ -30,10 +30,14 @@ func _go() -> void:
 		main.R = R
 		R.queue.clear()
 		R.fights = 1
-		if job.contains("sexton"): R.region = 0
-		if job.contains("choir"): R.region = 1
-		if job.contains("king"): R.region = 2
-		var boss: bool = job.contains("sexton") or job.contains("choir") or job.contains("king")
+		# foe:king:cleave films one move of a boss; foe:king picks for itself
+		var bits := job.split(":")
+		var boss := false
+		for i in 3:
+			if bits.size() > 1 and bits[1] in Data.BOSSES[i]:
+				R.region = i
+				R.bosses[i] = bits[1]
+				boss = true
 		Run.begin_fight(R, "boss" if boss else "fight")
 		main.refresh()
 		await process_frame
@@ -45,7 +49,7 @@ func _go() -> void:
 		for i in 5:
 			B.units[i].x = spots[i][0]
 			B.units[i].y = spots[i][1]
-		var kind := job.trim_prefix("foe:") if job.begins_with("foe:") else "ghoul"
+		var kind := bits[1] if job.begins_with("foe:") else "ghoul"
 		var boss_u = null
 		for f in E.foes(B):
 			if f.boss: boss_u = f
@@ -64,13 +68,15 @@ func _go() -> void:
 		v.wait = 0
 		if job.begins_with("foe:"):
 			var f: Dictionary = boss_u if boss else extra[0]
+			if bits.size() > 2: f.hand = [bits[2]]
 			E.plan(B, f, 1)
+			if f.kind == "icon": E.plan(B, f, 1)
 			if not boss and Foes.DATA[f.kind].has("atk"):
 				f.x = 4; f.y = 2
 				var opts := E.options(B, f, 4, 2)
 				for p in opts:
 					if E.aim(B, f, p, 4, 2).hit.any(func(c): return c[0] == 3 and c[1] == 2): f.intent = p
-				if f.kind in ["archer", "gaoler", "hog", "censer"]:
+				if f.kind in ["archer", "gaoler", "hog", "censer", "butcher", "mortar"]:
 					f.x = 7; f.y = 4; extra[2].dead = true; v.V.erase(extra[2].id)
 					for p in E.options(B, f, 7, 4):
 						if E.aim(B, f, p, 7, 4).hit.any(func(c): return c[0] == 3 and c[1] == 4): f.intent = p

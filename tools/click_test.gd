@@ -21,6 +21,14 @@ func mouse(p: Vector2, press := true) -> void:
 			await process_frame
 	await process_frame
 
+func press(key: Key) -> void:
+	for down in [true, false]:
+		var k := InputEventKey.new()
+		k.keycode = key
+		k.pressed = down
+		root.push_input(k)
+		await process_frame
+
 func card_for(id: String) -> Vector2:
 	var u = v.unit(v.sel)
 	var i: int = u.skills.filter(func(k): return Skills.is_active(k)).find(id)
@@ -46,12 +54,30 @@ func _go() -> void:
 		var c := Run.candidates(o)
 		main.R = Run.start(o.seed, [c[0], c[2], c[4], c[6]])
 		main.R.queue.clear()
+		BattleView.spin = 0
 		main.R.fights = 1
-		Run.travel(main.R, 0)
+		if s % 3 == 2:
+			main.R.region = s / 3 % 3
+			Run.begin_fight(main.R, "boss")
+		else:
+			Run.travel(main.R, 0)
 		main.refresh()
 		await process_frame
 		v = main.root.get_child(0).get_child(0)
 		while v.busy(): await process_frame
+		# play from every side of the field, and half the time with everyone faded
+		for i in s % 4:
+			await press(KEY_R)
+			while v.busy(): await process_frame
+		tried += 1
+		if BattleView.spin == s % 4: worked += 1
+		else: print("did not turn: ", BattleView.spin)
+		if s % 2:
+			await press(KEY_F)
+			for i in 20: await process_frame
+			tried += 1
+			if v.ghost == 1.0: worked += 1
+			else: print("did not fade")
 		for n in 4:
 			if v.B.over != "": break
 			var u = E.current(v.B)
@@ -79,9 +105,9 @@ func _go() -> void:
 					tried += 1
 					continue
 				tried += 1
-				# aim where a player would: at the figure's body, not its feet
+				# aim where a player would: at the figure's body, not its feet, unless it is faded
 				var body := E.unit_at(v.B, t[0][0], t[0][1]) != null
-				await mouse(BattleView.at(t[0][0], t[0][1]) - Vector2(0, 45 if body else 0))
+				await mouse(BattleView.at(t[0][0], t[0][1]) - Vector2(0, 45 if body and not v.see else 0))
 				if u.used.has(id): worked += 1
 				else: print("no effect: ", id, " at ", t[0], " aim body ", body, " hover ", v.hover)
 				while v.busy() and not v.ended: await process_frame

@@ -165,8 +165,48 @@ func _init() -> void:
 	B = field(); a = E.spawn_foe(B, "king", 5, 2); a.sin = 9
 	E.damage(B, a, 999)
 	E.damage(B, a, 50)
-	ok("king's second wind", [a.hp, a.sin], [165, 0])
+	ok("king's second wind", [a.hp, a.sin], [220, 0])
 
+	# ---- bosses, elites and gifts
+	B = field(); a = E.spawn_foe(B, "mare", 5, 0); K = B.units[1]; K.x = 2; K.y = 0; B.tiles[4] = "rock"; B.tiles[3] = "pit"
+	a.intent = {p = "zone", dmg = 6, cells = Foes._lane(a, [-1, 0]), push = "side", dash = [-1, 0]}
+	var hp0: int = K.hp
+	E.act(B, a)
+	ok("a gallop hits the lane, crosses pits, crushes bones and shoves aside", [hp0 - K.hp, a.x, E.tile(B, 4, 0), K.y], [6, 0, "floor", 2])
+
+	B = field(); a = E.spawn_foe(B, "sexton", 5, 2)
+	ok("big foes need room for all of themselves", E.reach(B, a, 3).all(func(c): return E.fits(B, a, c[0], c[1])), true)
+
+	B = field(); a = E.spawn_foe(B, "bishop", 6, 0); K = B.units[1]; K.x = 3; K.y = 3
+	hp0 = K.hp
+	a.intent = {p = "zone", dmg = 6, cells = [[3, 3], [4, 3], [3, 4], [4, 4]], surface = [3, 3]}
+	E.act(B, a)
+	ok("a dive hurts whoever is above it and throws them clear", [a.x, a.y, hp0 - K.hp, E.covers(a, K.x, K.y)], [3, 3, 6, false])
+
+	B = field(); a = E.spawn_foe(B, "king", 5, 2); var box := E.coffin(B); hp0 = box.hp
+	a.intent = {p = "zone", dmg = 9, cells = [[box.x, box.y]]}
+	E.act(B, a)
+	ok("bosses barely scratch the coffin", hp0 - box.hp, Foes.LID)
+
+	B = field(); a = E.spawn_foe(B, "ghoul", 5, 5, true, "restless"); E.damage(B, a, 99)
+	ok("restless gets up once", [a.dead, a.hp], [false, a.max / 2])
+	E.damage(B, a, 99)
+	ok("but only once", a.dead, true)
+
+	B = field(); a = E.spawn_foe(B, "ghoul", 5, 5, true, "volatile"); b = foe(B, 5, 4); E.damage(B, a, 99)
+	ok("volatile bursts", b.hp, 26)
+
+	B = field(); a = E.spawn_foe(B, "robber", 5, 5); B.items = [{x = 5, y = 4, kind = "purse", t = 3}]
+	E.plan(B, a, 1)
+	ok("a robber takes the crate", [B.items.size(), a.loot], [0, ["purse"]])
+	E.damage(B, a, 99)
+	ok("and drops it", B.items.size(), 1)
+
+	B = field(); a = E.spawn_foe(B, "drummer", 7, 5); b = E.spawn_foe(B, "ghoul", 5, 5)
+	E.plan(B, a, 1); E.act(B, a)
+	ok("drums make others hit harder", E.foe_dmg(B, b, {dmg = 2}), 4)
+
+	B = field(); a = foe(B, 3, 2)
 	var before := var_to_str(B)
 	E.forecast(B)
 	var C := E.clone(B)

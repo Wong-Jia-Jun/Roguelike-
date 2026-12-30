@@ -79,7 +79,7 @@ const REGIONS := [
 	{name = "The Royal Deep", text = "Nine generations of kings, and the people paid to make sure they stay down."},
 ]
 
-const BOSSES := ["sexton", "choir", "king"]
+const BOSSES := [["sexton", "mare"], ["choir", "bishop"], ["king", "queen"]]
 
 const BARKS := {
 	map = [
