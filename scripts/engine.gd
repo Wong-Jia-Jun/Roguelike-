@@ -129,6 +129,14 @@ static func crew_has(B: Dictionary, id: String) -> bool:
 			return true
 	return false
 
+## Which way a skill has evolved on whoever in the crew has it: -1 if nobody does.
+static func crew_path(B: Dictionary, id: String) -> int:
+	var best := -1
+	for u in B.units:
+		if u.side == "crew" and not u.down and has(u, id):
+			best = maxi(best, Skills.path(u, id))
+	return best
+
 static func relic(B: Dictionary, id: String) -> bool:
 	return B.relics.has(id)
 
@@ -199,7 +207,8 @@ static func damage(B: Dictionary, t: Dictionary, n: float, o := {}) -> int:
 		grit(B, t, 1)
 	trigger(B, "hurt", c)
 	if t.chained and not c.echo and t.side == "foe":
-		var e := amt if crew_has(B, "agony") else int(ceil(amt * 0.5))
+		var ag := crew_path(B, "agony")
+		var e := amt + (2 if ag == 2 else 0) if ag >= 0 else int(ceil(amt * 0.5))
 		for f in foes(B):
 			if f.id != t.id and f.chained:
 				fx(B, {t = "chain", a = t.id, b = f.id})
@@ -236,6 +245,7 @@ static func die(B: Dictionary, t: Dictionary, c := {}) -> void:
 	t.hp = 0
 	t.intent = null
 	fx(B, {t = "die", id = t.id})
+	Rooms.on_death(B, t, c)
 	if t.side == "foe":
 		B.kills += 1
 		var k := {t = t, src = c.get("src"), tag = c.get("tag", ""), over = c.get("over", 9)}
@@ -401,11 +411,11 @@ static func shock(B: Dictionary, t: Dictionary, n: int, src) -> int:
 					pool = pool.filter(func(q): return q.id != f.id)
 			i += 1
 	var c := trigger(B, "shock", {t = t, n = n, src = src, list = list})
-	var forked := crew_has(B, "forked")
+	var forked := crew_path(B, "forked")
 	for i in list.size():
 		var from: int = list[i - 1].id if i > 0 else (src.id if src != null else list[i].id)
 		fx(B, {t = "zap", a = from, b = list[i].id, arc = i > 0})
-		damage(B, list[i], c.n + (i if forked else 0), {src = src, tag = "shock"})
+		damage(B, list[i], c.n + (0 if forked < 0 else (i * (2 if forked == 1 else 1) + (list.size() - 1 if forked == 2 and i == 0 else 0))), {src = src, tag = "shock"})
 	trigger(B, "shocked", {list = list, src = src})
 	return list.size()
 
@@ -414,11 +424,35 @@ static func spawn(B: Dictionary, side: String, kind: String, x: int, y: int, ext
 	B.uid += 1
 	var u := {id = B.uid, side = side, kind = kind, x = x, y = y, size = 1, hp = 1, max = 1, guard = 0, armor = 0, sin = 0, chained = false, soaked = 0, stun = 0,
 		numb = 0, dead = false, down = false, fell = false, fly = false, anchored = false, boss = false, elite = false, intent = null,
-		cls = "", ci = -1, race = "", name = "", skills = [], hexes = [], grit = 0, vigor = 0, curse = 0, move = 0, speed = 0, moved = false, used = [], fresh = {}, owner = -1}
+		cls = "", ci = -1, race = "", name = "", skills = [], hexes = [], grit = 0, vigor = 0, curse = 0, move = 0, speed = 0, moved = false, used = [], fresh = {}, owner = -1, up = {}}
 	u.merge(extra, true)
 	B.units.append(u)
 	fx(B, {t = "spawn", u = u.duplicate(true)})
 	return u
+
+static func stone(B: Dictionary, x: int, y: int, hp := 3) -> void:
+	spawn(B, "prop", "stone", x, y, {hp = hp, max = hp, name = "Gravestone"})
+
+static func cage(B: Dictionary):
+	for u in B.units:
+		if u.kind == "cage" and not u.dead:
+			return u
+	return null
+
+static func is_exit(B: Dictionary, x: int, y: int) -> bool:
+	return B.get("goal", {}).get("exit", []).any(func(c): return c[0] == x and c[1] == y)
+
+## The cage opens and whoever was in it fights for the crew. `ci` -1 marks a guest.
+static func set_free(B: Dictionary, box: Dictionary) -> void:
+	if box.dead:
+		return
+	box.dead = true
+	fx(B, {t = "die", id = box.id})
+	var c: Dictionary = B.goal.who
+	var g := spawn(B, "crew", c.cls, box.x, box.y, {cls = c.cls, ci = -1, name = c.name, race = c.race, hp = c.hp, max = c.max, skills = c.skills.duplicate(), up = c.up.duplicate(), move = Run.move_of(c), speed = Run.speed_of(c), vigor = VIGOR})
+	fx(B, {t = "say", id = g.id, s = "Free!"})
+	guard(B, g, 3)
+	B.order.insert(B.turn + 1, g.id)
 
 static func spawn_foe(B: Dictionary, kind: String, x: int, y: int, elite := false, gift_ := "") -> Dictionary:
 	var d: Dictionary = Foes.DATA[kind]
@@ -426,6 +460,7 @@ static func spawn_foe(B: Dictionary, kind: String, x: int, y: int, elite := fals
 	var named: bool = d.get("elite", false)
 	if elite and not named:
 		hp = int(round(hp * 1.8))
+	hp = int(round(hp * [1.0, 1.15, 1.3][B.region])) # crews that evolve their skills need more to chew on
 	return spawn(B, "foe", kind, x, y, {hp = hp, max = hp, armor = d.get("armor", 0) + (2 if gift_ == "plated" else 0), gift = gift_, fly = d.get("fly", false), size = d.get("size", 1),
 		boss = d.get("boss", false), anchored = d.get("anchored", false), elite = elite or named, name = d.name, speed = d.speed + (3 if gift_ == "swift" else 0)})
 
@@ -544,11 +579,11 @@ static func srange(u: Dictionary, r: int) -> int:
 	return r + (1 if has(u, "owleyes") else 0) + (1 if has(u, "elf") else 0)
 
 static func can_use(_B: Dictionary, u: Dictionary, id: String) -> bool:
-	var s: Dictionary = Skills.DATA[id]
+	var s := Skills.of(u, id)
 	return alive(u) and s.has("cost") and not u.used.has(id) and u.vigor >= s.cost
 
 static func targets(B: Dictionary, u: Dictionary, id: String) -> Array:
-	var s: Dictionary = Skills.DATA[id]
+	var s := Skills.of(u, id)
 	var who: String = s.get("who", "any")
 	var r := srange(u, s.get("r", 0))
 	var ok := func(o) -> bool:
@@ -563,6 +598,17 @@ static func targets(B: Dictionary, u: Dictionary, id: String) -> Array:
 	match s.aim:
 		"self":
 			out.append([u.x, u.y])
+		"carry":
+			var c := coffin(B)
+			if dist(u, c) == 1:
+				for d in DIRS:
+					var o = unit_at(B, c.x + d[0], c.y + d[1])
+					if inb(c.x + d[0], c.y + d[1]) and not (tile(B, c.x + d[0], c.y + d[1]) in ["rock", "pit"]) and (o == null or not o.anchored):
+						out.append([c.x + d[0], c.y + d[1]])
+		"cage":
+			var c = cage(B)
+			if c != null and dist(u, c) == 1:
+				out.append([c.x, c.y])
 		"dir":
 			for d in DIRS:
 				if inb(u.x + d[0], u.y + d[1]):
@@ -611,7 +657,7 @@ static func fallen_at(B: Dictionary, x: int, y: int):
 	return null
 
 static func use_skill(B: Dictionary, u: Dictionary, id: String, x: int, y: int, is_free := false) -> bool:
-	var s: Dictionary = Skills.DATA[id]
+	var s := Skills.of(u, id)
 	var valid := targets(B, u, id).any(func(c): return c[0] == x and c[1] == y)
 	if not valid:
 		return false
@@ -630,7 +676,7 @@ static func use_skill(B: Dictionary, u: Dictionary, id: String, x: int, y: int, 
 
 # ---------- foe attacks. Intents are relative to the foe, so shoving a foe re-aims its attack.
 static func foe_dmg(B: Dictionary, e: Dictionary, it: Dictionary) -> int:
-	var c := trigger(B, "foe_dmg", {e = e, n = it.dmg + (1 if e.elite else 0) - e.numb + maxi(0, B.round - 5)})
+	var c := trigger(B, "foe_dmg", {e = e, n = it.dmg + (1 if e.elite else 0) + (1 if B.region == 2 and not e.boss and it.dmg > 0 else 0) - e.numb + maxi(0, B.round - 5)})
 	return maxi(0, c.n)
 
 static func aim(B: Dictionary, e: Dictionary, it, x: int, y: int) -> Dictionary:
@@ -708,17 +754,17 @@ static func plan(B: Dictionary, e: Dictionary, for_round: int) -> void:
 					"coffin": s += 16 if want_coffin else 10
 					"crew": s += (10 if want_coffin else 16) + (8 if has(u, "owleyes") else 0)
 					"foe": s -= 9
-					_: s += 2
+					_: s += 12.0 if u.kind == "cage" else (0.0 if u.kind == "urn" else 2.0)
 			if s <= 0:
 				continue
-			s += rnd(B) * 3 - c[2] * 0.3 - (1 if tile(B, c[0], c[1]) == "water" else 0)
+			s += rnd(B) * 3 - c[2] * 0.3 - (1 if tile(B, c[0], c[1]) == "water" else 0) - Rooms.fear(B, e, c[0], c[1])
 			if best.is_empty() or s > best.s:
 				best = {s = s, c = c, o = o}
 	if best.is_empty():
 		var low := 999.0
 		for c in spots:
 			for g in live(B):
-				if not is_friend(g):
+				if not is_friend(g) and g.kind != "cage":
 					continue
 				var s: float = absi(c[0] - g.x) + absi(c[1] - g.y) + rnd(B) * 0.4
 				if s < low:
@@ -844,11 +890,21 @@ static func check(B: Dictionary) -> String:
 		return B.over
 	if coffin(B).dead or crew(B).is_empty():
 		B.over = "lose"
+	elif Rooms.done(B):
+		B.over = "win"
 	elif foes(B).is_empty() and B.waves.is_empty() and B.spawns.is_empty():
 		B.over = "win"
 	elif B.boss and not foes(B).any(func(f): return f.boss):
 		B.over = "win"
 	return B.over
+
+## Whether water takes another column as this round starts.
+static func floods(B: Dictionary, n: int) -> bool:
+	if B.flood >= 6:
+		return false
+	if B.get("goal", {}).get("kind", "") == "hold":
+		return n >= 2
+	return n >= 3 and (relic(B, "moondial") or n % 2 == 1)
 
 ## Turns go one unit at a time. B.order holds this round's ids, fastest first; B.turn points at whoever is acting.
 ## A foe spends its turn landing the attack it showed, then moves and shows the next one, so everyone in the
@@ -883,11 +939,13 @@ static func _close(B: Dictionary, u: Dictionary) -> void:
 	u.used = []
 
 static func _totem_turn(B: Dictionary, j: Dictionary) -> void:
-	var near := foes_near(B, j, 3)
+	var near := foes_near(B, j, 5 if j.get("evolved", 0) == 1 else 3)
 	near.sort_custom(func(a, b): return dist(j, a) * 100 + a.hp < dist(j, b) * 100 + b.hp)
 	if not near.is_empty():
 		fx(B, {t = "zap", a = j.id, b = near[0].id})
-		shock(B, near[0], 2, by_id(B, j.owner))
+		if j.get("evolved", 0) == 2:
+			soak(near[0])
+		shock(B, near[0], 4 if j.get("evolved", 0) == 1 else 2, by_id(B, j.owner))
 
 static func _foe_turn(B: Dictionary, e: Dictionary) -> void:
 	e.guard = 0
@@ -898,8 +956,7 @@ static func _foe_turn(B: Dictionary, e: Dictionary) -> void:
 	for k in (2 if relic(B, "blackcandle") else 1):
 		if alive(e) and e.sin > 0:
 			var n: int = e.sin
-			if not crew_has(B, "unforgiven"):
-				e.sin -= 1
+			e.sin += {-1: -1, 1: 1}.get(crew_path(B, "unforgiven"), 0)
 			damage(B, e, n, {tag = "sin", src = judge})
 	e.fresh = {}
 	if check(B) != "" or not alive(e):
@@ -947,8 +1004,10 @@ static func next_round(B: Dictionary) -> void:
 	cf.fresh = {}
 	B.round += 1
 	fx(B, {t = "round", n = B.round})
-	var every := 1 if relic(B, "moondial") else 2
-	if B.round >= 3 and (B.round - 3) % every == 0 and B.flood < 6:
+	Rooms.turn_over(B)
+	if check(B) != "":
+		return
+	if floods(B, B.round):
 		for y in H:
 			set_tile(B, B.flood, y, "water")
 		B.flood += 1
@@ -975,7 +1034,7 @@ static func next_round(B: Dictionary) -> void:
 				var spots := []
 				for x in range(W - 2, W):
 					for y in H:
-						if open_at(B, x, y) and not B.spawns.any(func(s): return s.x == x and s.y == y):
+						if open_at(B, x, y) and not is_exit(B, x, y) and not B.spawns.any(func(s): return s.x == x and s.y == y):
 							spots.append([x, y])
 				if not spots.is_empty():
 					var p: Array = pick(B, spots)
@@ -997,7 +1056,7 @@ static func create(o: Dictionary) -> Dictionary:
 	tiles.resize(W * H)
 	tiles.fill("floor")
 	var B := {seed = o.seed, tiles = tiles, units = [], items = [], round = 1, relics = o.relics.duplicate(), region = o.region, boss = o.boss, uid = 0, haul = [], stats = {},
-		waves = o.waves.duplicate(true), spawns = [], flood = mini(3, o.flood / 3), over = "", fx = null, depth = 0, best = 0, kills = 0, count = 0, trophies = o.get("trophies", 0), once = {}, order = [], turn = -1}
+		waves = o.waves.duplicate(true), spawns = [], flood = mini(3, o.flood / 3), over = "", fx = null, depth = 0, best = 0, kills = 0, count = 0, trophies = o.get("trophies", 0), once = {}, order = [], turn = -1, goal = {kind = o.get("goal", "")}, hazard = {}}
 	for x in B.flood:
 		for y in H:
 			B.tiles[y * W + x] = "water"
@@ -1010,7 +1069,7 @@ static func create(o: Dictionary) -> Dictionary:
 		if c.gone:
 			continue
 		var p: Array = seats.pop_back()
-		spawn(B, "crew", c.cls, p[0], p[1], {cls = c.cls, ci = ci, name = c.name, race = c.race, hp = c.hp, max = c.max, curse = c.curse, skills = c.skills.duplicate(), hexes = c.hexes.duplicate(), move = Run.move_of(c), speed = Run.speed_of(c), vigor = VIGOR})
+		spawn(B, "crew", c.cls, p[0], p[1], {cls = c.cls, ci = ci, name = c.name, race = c.race, hp = c.hp, max = c.max, curse = c.curse, skills = c.skills.duplicate(), hexes = c.hexes.duplicate(), up = c.get("up", {}).duplicate(), move = Run.move_of(c), speed = Run.speed_of(c), vigor = VIGOR})
 	for f in o.foes:
 		if Foes.DATA[f.kind].get("boss", false):
 			var b := spawn_foe(B, f.kind, W - 2, 2)
@@ -1019,6 +1078,7 @@ static func create(o: Dictionary) -> Dictionary:
 	_scatter(B, "pit", rint(B, 2, 3) + (1 if o.region == 2 else 0), cx + 2)
 	_scatter(B, "rock", rint(B, 1, 3), cx + 2)
 	_scatter(B, "water", rint(B, 2, 4), cx + 2)
+	Rooms.furnish(B, o, cx, cy)
 	for f in o.foes:
 		if Foes.DATA[f.kind].get("boss", false):
 			continue
@@ -1035,6 +1095,7 @@ static func create(o: Dictionary) -> Dictionary:
 			if open_at(B, x, y) and not B.items.any(func(q): return q.x == x and q.y == y):
 				B.items.append({x = x, y = y, kind = kind, t = rint(B, 3, 4)})
 				break
+	Rooms.settle(B)
 	B.fx = []
 	for e in foes(B):
 		plan(B, e, 1)
@@ -1098,7 +1159,13 @@ static func forecast(B: Dictionary) -> Dictionary:
 		if u.side == "foe" and not u.dead and u.sin >= u.hp:
 			u.dead = true
 	var now := clampi(c.turn, 0, c.order.size())
-	for id in c.order.slice(now + 1) + c.order.slice(0, now + 1):
+	var later: Array = c.order.slice(now + 1)
+	for id in later + [-1] + c.order.slice(0, now + 1):
+		if id == -1:
+			c.round += 1 # the room has its turn between rounds
+			Rooms.turn_over(c)
+			c.round -= 1
+			continue
 		var e = by_id(c, id)
 		if not alive(e):
 			continue
@@ -1108,6 +1175,6 @@ static func forecast(B: Dictionary) -> Dictionary:
 			act(c, e)
 	var out := {}
 	for u in c.units:
-		if is_friend(u) and u.hp < before[u.id]:
+		if is_friend(u) and before.has(u.id) and u.hp < before[u.id]: # someone may have been let out since
 			out[u.id] = before[u.id] - u.hp
 	return out

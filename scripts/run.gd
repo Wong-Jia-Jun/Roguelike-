@@ -13,10 +13,14 @@ static func recruit(o: Dictionary, cls: String, race := "") -> Dictionary:
 		race = E.pick(o, Data.RACES.keys())
 	var hp: int = Data.CLASSES[cls].hp + Data.RACES[race].get("hp", 0)
 	var skills := Skills.starters(cls)
-	skills.append(E.pick(o, Skills.pool(cls).filter(func(k): return not Skills.DATA[k].get("rare", false))))
+	skills.append(E.pick(o, Skills.pool(cls).filter(func(k): return not Skills.DATA[k].get("rare", false) and not Skills.BASICS[cls].has(k))))
 	if skills.has("stout"):
 		hp += 6
-	return {name = E.pick(o, Data.NAMES[race]), cls = cls, race = race, hp = hp, max = hp, curse = 0, skills = skills, hexes = [], level = 1, gone = false}
+	return {name = E.pick(o, Data.NAMES[race]), cls = cls, race = race, hp = hp, max = hp, curse = 0, skills = skills, up = {}, hexes = [], level = 1, gone = false}
+
+## Swaps a new recruit's two basics for the ones the player chose. What they already knew stays last.
+static func set_basics(c: Dictionary, two: Array) -> void:
+	c.skills = two + [c.skills[-1]]
 
 static func candidates(o: Dictionary) -> Array:
 	var out := []
@@ -59,6 +63,9 @@ static func enter_region(R: Dictionary) -> void:
 		E.shuffle(R, ["camp", "shop", "camp"]),
 		["boss"],
 	]
+	# every level deals out all four goals; the very first fight of a run is a plain one
+	var goals := E.shuffle(R, Rooms.GOALS.keys())
+	var plain: int = E.rint(R, 0, 2)
 	for l in LAYERS:
 		var row := []
 		for i in kinds[l].size():
@@ -70,7 +77,12 @@ static func enter_region(R: Dictionary) -> void:
 				for j in [i - 1, i + 1]:
 					if j >= 0 and j < 3 and E.rnd(R) < 0.45:
 						links.append(j)
-			row.append({type = kinds[l][i], links = links})
+			var node := {type = kinds[l][i], links = links}
+			if node.type == "fight" and (l > 0 or (R.region > 0 and i != plain)):
+				if goals.is_empty():
+					goals = E.shuffle(R, Rooms.GOALS.keys())
+				node.goal = goals.pop_back()
+			row.append(node)
 		R.map.append(row)
 	R.queue.append({type = "region"})
 	bark(R)
@@ -98,7 +110,7 @@ static func travel(R: Dictionary, i: int) -> void:
 	var type: String = R.map[R.at[0]][i].type
 	match type:
 		"fight", "elite", "boss":
-			begin_fight(R, type)
+			begin_fight(R, type, R.map[R.at[0]][i].get("goal", ""))
 		"vault":
 			R.queue.append({type = "event", id = "vault"})
 		"event":
@@ -115,7 +127,7 @@ static func travel(R: Dictionary, i: int) -> void:
 			R.queue.append(make_shop(R))
 
 # ---------- fights
-static func begin_fight(R: Dictionary, kind: String) -> void:
+static func begin_fight(R: Dictionary, kind: String, goal := "") -> void:
 	var r: int = R.region
 	var layer: int = R.at[0]
 	var pool: Array = Foes.ZONES[r]
@@ -135,6 +147,7 @@ static func begin_fight(R: Dictionary, kind: String) -> void:
 			else:
 				foes.append({kind = E.pick(R, pool.filter(func(k): return k != "widow" and k != "robber")), elite = true, gift = E.pick(R, Foes.TRAITS.keys())})
 			n -= 1
+		n -= {haul = 2, hold = 2, ritual = 1}.get(goal, 0)
 		for i in n:
 			foes.append({kind = E.pick(R, pool)})
 		# no more than one widow, or the field drowns in ghouls
@@ -144,10 +157,17 @@ static func begin_fight(R: Dictionary, kind: String) -> void:
 				widows += 1
 				if widows > 1:
 					f.kind = "gaoler"
-		if r > 0:
+		var steady := pool.filter(func(k): return k != "widow")
+		if goal == "haul":
+			for k in range(3, 16):
+				waves.append({round = k, kinds = [E.pick(R, steady)]})
+		elif goal == "hold":
+			for k in range(3, Rooms.HOLD + 1):
+				waves.append({round = k, kinds = [E.pick(R, steady)] + ([E.pick(R, steady)] if k == 4 or r > 0 else [])})
+		elif r > 0:
 			waves.append({round = 3, kinds = [E.pick(R, pool.filter(func(k): return k != "widow"))]})
 			waves.append({round = 4, kinds = [E.pick(R, Foes.ZONES[r - 1])]})
-		if r == 2 and layer >= 2:
+		if r == 2 and layer >= 2 and not (goal in ["haul", "hold"]):
 			waves.append({round = 5, kinds = [E.pick(R, Foes.ZONES[1])]})
 	var crates := ["purse"]
 	if kind == "vault":
@@ -155,9 +175,36 @@ static func begin_fight(R: Dictionary, kind: String) -> void:
 	elif E.rnd(R) < 0.6:
 		crates.append(E.pick(R, ["purse", "tonic", "tonic", "relic"]))
 	R.node = kind
+	var hazard := ""
+	if kind != "boss" and R.fights > 0 and E.rnd(R) < 0.7:
+		# falling floors could cut the coffin off from the door
+		hazard = E.pick(R, Rooms.HAZARDS.keys().filter(func(k): return k != "crumble" or goal != "haul"))
+	var who = null
+	if goal == "rescue":
+		who = _prisoner(R)
 	R.seed = (R.seed * 31 + 7) & 0x7fffffff
-	R.battle = E.create({seed = R.seed, region = r, boss = kind == "boss", foes = foes, waves = waves, crates = crates, relics = R.relics, coffin = R.coffin, crew = R.crew,
+	R.battle = E.create({goal = goal, hazard = hazard, who = who, seed = R.seed, region = r, boss = kind == "boss", foes = foes, waves = waves, crates = crates, relics = R.relics, coffin = R.coffin, crew = R.crew,
 		flood = R.flood, trophies = R.trophies, boss_hp = (R.coffin.max - R.coffin.hp) * 2 if kind == "boss" and boss_of(R) == "king" else 0})
+
+## Someone about as far along as the crew.
+static func _prisoner(R: Dictionary) -> Dictionary:
+	var crew := active_crew(R)
+	var c := recruit(R, E.pick(R, Data.CLASSES.keys()))
+	while crew.any(func(q): return q.name == c.name):
+		c.name = E.pick(R, Data.NAMES[c.race])
+	var total := 0
+	for q in crew:
+		total += q.level
+	for i in total / crew.size() - 1:
+		var raw := Skills.raw(c)
+		if i % 2 == 1 and not raw.is_empty():
+			_grow(c, E.pick(R, raw), E.rint(R, 1, 2))
+			continue
+		var full: bool = c.skills.filter(func(k): return Skills.is_active(k)).size() >= MAX_ACTIVE
+		var ids := Skills.pool(c.cls).filter(func(k): return not c.skills.has(k) and not (full and Skills.is_active(k)))
+		if not ids.is_empty():
+			_gain(c, E.pick(R, ids))
+	return c
 
 ## Call once R.battle.over is set. Brings the crew home and queues the spoils.
 static func finish_fight(R: Dictionary) -> void:
@@ -168,7 +215,7 @@ static func finish_fight(R: Dictionary) -> void:
 	R.best = maxi(R.best, B.best)
 	R.coffin.hp = maxi(0, E.coffin(B).hp)
 	for u in B.units:
-		if u.side == "crew":
+		if u.side == "crew" and u.ci >= 0:
 			var c: Dictionary = R.crew[u.ci]
 			c.hp = u.hp
 			c.curse = u.curse
@@ -177,15 +224,22 @@ static func finish_fight(R: Dictionary) -> void:
 	if B.over == "lose":
 		R.over = "lose"
 		return
-	var vigil := active_crew(R).any(func(c): return c.skills.has("vigil"))
+	var vigil := 0
 	for c in active_crew(R):
-		c.hp = mini(c.max, c.hp + 1 + (2 if vigil else 0) + (2 if R.relics.has("bread") else 0))
+		if c.skills.has("vigil"):
+			vigil = maxi(vigil, 5 if Skills.path(c, "vigil") == 2 else 2)
+	for c in active_crew(R):
+		c.hp = mini(c.max, c.hp + 1 + vigil + (2 if R.relics.has("bread") else 0))
 	if B.boss:
 		R.trophies += 1
 		if R.region == 2:
 			R.over = "win"
 			return
 	var gold: int = {fight = 14, elite = 26, vault = 26, boss = 45}[R.node] + E.rint(R, 0, 6) + R.flood
+	var goal: String = B.get("goal", {}).get("kind", "")
+	var met: bool = goal != "" and not B.goal.has("late")
+	if met:
+		gold += 8
 	var found := 0
 	for h in B.haul:
 		match h:
@@ -198,14 +252,20 @@ static func finish_fight(R: Dictionary) -> void:
 	gold = add_gold(R, gold)
 	var hurt := active_crew(R)
 	hurt.sort_custom(func(a, b): return a.level < b.level)
-	R.queue.append({type = "spoils", gold = gold, crates = B.haul.size(), kills = B.kills, best = B.best, boss = B.boss})
+	R.queue.append({type = "spoils", gold = gold, crates = B.haul.size(), kills = B.kills, best = B.best, boss = B.boss, goal = goal if met else ""})
+	if goal == "rescue":
+		var guest: Array = B.units.filter(func(u): return u.side == "crew" and u.ci == -1)
+		if E.cage(B) != null or (not guest.is_empty() and E.alive(guest[0])):
+			var c: Dictionary = B.goal.who
+			c.hp = guest[0].hp if not guest.is_empty() else c.max
+			R.queue.append({type = "join", who = c})
 	for i in found:
 		R.queue.append({type = "relic", n = 1})
 	match R.node:
 		"boss": R.queue.append({type = "relic", n = 3, rare = true})
 		"elite", "vault": R.queue.append({type = "relic", n = 3})
 		_:
-			if E.rnd(R) < 0.5:
+			if met or (goal == "" and E.rnd(R) < 0.5):
 				R.queue.append({type = "relic", n = 2})
 	var learners := 2 if R.node == "fight" else (3 if R.node != "boss" else 4)
 	for c in hurt.slice(0, learners):
@@ -254,7 +314,7 @@ static func _prepare(R: Dictionary, q: Dictionary) -> bool:
 			if R.crew[q.ci].gone:
 				return false
 			q.picks = roll_skills(R, R.crew[q.ci])
-			return not q.picks.is_empty()
+			return not q.picks.is_empty() or not Skills.raw(R.crew[q.ci]).is_empty()
 		"hex":
 			var c: Dictionary = R.crew[q.ci]
 			if c.gone:
@@ -322,6 +382,7 @@ static func swap(R: Dictionary, old: String) -> void:
 	var q: Dictionary = R.queue[0]
 	if old != "":
 		R.crew[q.ci].skills.erase(old)
+		R.crew[q.ci].get("up", {}).erase(old)
 		_gain(R.crew[q.ci], q.id)
 	done(R)
 
@@ -333,6 +394,30 @@ static func _gain(c: Dictionary, id: String) -> void:
 	if id == "stout":
 		c.max += 6
 		c.hp += 6
+
+## Evolves a skill, for good: `k` is 1 or 2, see Skills.EVOLVE.
+static func evolve(R: Dictionary, id: String, k: int) -> void:
+	_grow(R.crew[R.queue[0].ci], id, k)
+	done(R)
+
+static func _grow(c: Dictionary, id: String, k: int) -> void:
+	if not c.has("up"):
+		c.up = {}
+	c.up[id] = k
+	c.level += 1
+	var more := 7 if id == "stout" and k == 1 else 1
+	c.max += more
+	c.hp += more
+
+## The freed prisoner takes corner `i` of the coffin, or goes home if that is -1.
+static func join(R: Dictionary, i: int) -> void:
+	if i >= 0:
+		R.crew[i] = R.queue[0].who
+		# whatever the one who left was about to decide no longer matters
+		R.queue = [R.queue[0]] + R.queue.slice(1).filter(func(q): return q.get("ci", -1) != i or q.type == "draft")
+	else:
+		add_gold(R, 30)
+	done(R)
 
 static func skip_draft(R: Dictionary) -> void:
 	var c: Dictionary = R.crew[R.queue[0].ci]
@@ -414,7 +499,7 @@ const CAMP := {
 	"rest": ["Sleep in shifts", "Everyone heals half their HP"],
 	"pray": ["Say the old prayers", "Everyone loses 4 Curse"],
 	"mend": ["Mend the coffin", "Coffin repaired 7"],
-	"train": ["Spar by candlelight", "The least experienced crew member learns a skill"],
+	"train": ["Spar by candlelight", "The least experienced crew member learns or evolves a skill"],
 	"bail": ["Dig a drain", "Water falls by 4"],
 }
 

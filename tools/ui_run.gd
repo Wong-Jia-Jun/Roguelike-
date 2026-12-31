@@ -29,7 +29,7 @@ func _go() -> void:
 				for u in [E.current(v.B)]:
 					v.select(u.id)
 					v.over_id = u.id
-					for id in u.skills:
+					for id in u.skills + ["carry"]:
 						v.hover_skill = id
 						v._show_info()
 						if Skills.is_active(id):
@@ -63,7 +63,12 @@ func _go() -> void:
 		seen[q.type] = true
 		match str(q.type):
 			"relic": Run.take_relic(R, q.picks[0])
-			"draft": Run.learn(R, E.pick(R, q.picks))
+			"draft":
+				var raw := Skills.raw(R.crew[q.ci])
+				if not raw.is_empty() and (q.picks.is_empty() or E.rnd(R) < 0.5): q.type = "evolve"
+				else: Run.learn(R, E.pick(R, q.picks))
+			"evolve": Run.evolve(R, E.pick(R, Skills.raw(R.crew[q.ci])), E.rint(R, 1, 2))
+			"join": Run.join(R, E.rint(R, -1, 3))
 			"swap": Run.swap(R, E.pick(R, R.crew[q.ci].skills.filter(func(k): return Skills.is_active(k))))
 			"hex": Run.take_hex(R, q.picks[0])
 			"event":

@@ -18,12 +18,13 @@ const POSE := {
 	"quickshot": "shoot", "hook": "shoot", "shackle": "shoot", "drag": "pull", "nettrap": "shoot", "grapple": "shoot", "snap": "pull", "boot": "kick",
 	"spark": "cast", "rain": "cast", "stormline": "cast", "totem": "call", "spur": "cast", "drown": "call", "jolt": "cast", "puddlewalk": "brace",
 	"accuse": "point", "raise": "smash", "mend": "call", "shatter": "swing", "repeat": "point", "judgement": "call", "damnation": "smash", "absolve": "call",
+	"carry": "brace", "unlock": "swing",
 }
 const FOE_POSE := {
 	"ghoul": "bite", "archer": "shoot", "bloater": "swell", "bat": "swoop", "monk": "swing", "censer": "swoop", "hog": "bash", "warden": "ring",
 	"gaoler": "pull", "executioner": "smash", "widow": "bite", "revenant": "swing", "sexton": "dig", "choir": "sing", "king": "swing",
 	"robber": "swing", "leech": "bite", "mortar": "cast", "drummer": "drum", "butcher": "pull", "angler": "bite", "icon": "shout", "jester": "spin",
-	"champion": "swing", "mare": "kick", "bishop": "shout", "queen": "point",
+	"champion": "swing", "mare": "kick", "bishop": "shout", "queen": "point", "altar": "shout",
 }
 
 static func _fly(a: Vector2, b: Vector2, speed := 760.0) -> float:
@@ -47,6 +48,11 @@ static func skill(v: BattleView, e: Dictionary) -> float:
 	var h := v.perform(me, POSE.get(id, "cast"), to)
 	var on := func(what: Callable) -> void: fx.after(h, what)
 	match id:
+		"carry":
+			fx.dust(foot, 5)
+			return 0.1
+		"unlock":
+			on.call(func(): fx.burst(body, GOLD, 12, 240, {kind = "spark", size = 4.0, life = 0.4}); fx.ring(to, 70, GOLD); fx.shake = 5)
 		# ---- knight
 		"bash":
 			on.call(func(): fx.burst(body, GOLD, 9, 220, {kind = "spark", size = 3.5, life = 0.3}); fx.ring(to, 50, BONE, 0.3); fx.shake = 5)

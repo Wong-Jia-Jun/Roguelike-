@@ -223,7 +223,7 @@ static func bar(value: float, maximum: float, color: Color, w: float, h := 10.0)
 	return c
 
 static func mark(id: String) -> String:
-	var special := {brace = "m_shield", taunt = "m_shield", oldarmour = "m_shield", standin = "m_shield", stout = "m_heart", settle = "m_grit", grudge = "m_grit", simmer = "m_grit", bottomless = "m_grit", helm = "m_stun", concussion = "m_stun",
+	var special := {carry = "coffin", unlock = "m_key", brace = "m_shield", taunt = "m_shield", oldarmour = "m_shield", standin = "m_shield", stout = "m_heart", settle = "m_grit", grudge = "m_grit", simmer = "m_grit", bottomless = "m_grit", helm = "m_stun", concussion = "m_stun",
 		rain = "m_water", puddlewalk = "m_water", barefoot = "m_water", drown = "m_water", spur = "m_vigor", feedback = "m_vigor", scavenger = "m_vigor", jolt = "m_heart", mend = "m_heart", vigil = "m_shield", raise = "m_stone", shatter = "m_stone", hallowed = "m_stone", burial = "m_stone",
 		shackle = "m_chain", drag = "m_chain", nettrap = "m_chain", snap = "m_chain", trickknot = "m_chain", agony = "m_chain", grapple = "m_chain", conductor = "m_chain", hook = "m_shove", boot = "m_shove", ram = "m_shove", slam = "m_shove", heavydraw = "m_shove", barbed = "m_shove", safehands = "m_shield"}
 	if special.has(id):
@@ -241,8 +241,8 @@ static func tip(text: String) -> String:
 	var g := glossary(text)
 	return UI.wrap(text + ("\n\n" + g if g != "" else ""), 58)
 
-static func skill_tip(id: String) -> String:
-	var s: Dictionary = Skills.DATA[id]
+static func skill_tip(id: String, k := 0) -> String:
+	var s := Skills.at(id, k)
 	return "%s (%s)\n%s" % [s.name, "%d Vigor" % s.cost if s.has("cost") else "always on", s.text]
 
 static func wrap(t: String, n := 52) -> String:

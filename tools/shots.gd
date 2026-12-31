@@ -1,6 +1,6 @@
 extends SceneTree
 ## Walks through the screens and saves pictures, to check layout without playing.
-##   xvfb-run godot --fixed-fps 60 --path . -s tools/shots.gd -- /tmp/shots
+##   xvfb-run godot --fixed-fps 60 --path . -s tools/shots.gd -- /tmp/shots [rooms]     ("rooms": every kind of fight, and evolving)
 var dir := "/tmp/shots"
 var main: Node
 
@@ -18,7 +18,71 @@ func _init() -> void:
 	var a := OS.get_cmdline_user_args()
 	if a.size(): dir = a[0]
 	DirAccess.make_dir_recursive_absolute(dir)
-	_go.call_deferred()
+	if a.has("rooms"): _rooms.call_deferred()
+	else: _go.call_deferred()
+
+func _rooms() -> void:
+	seed(5)
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	main.hiring(true)
+	main.picked = [0, 2, 5, 7]
+	main.packing()
+	await snap("6_packing")
+	main.R = Run.start(4242, main.picked.map(func(i): return main.hires[i]))
+	var R: Dictionary = main.R
+	R.fights = 1
+	R.queue = [{type = "draft", ci = 1}]
+	main.refresh()
+	await snap("6_draft")
+	R.queue[0].type = "evolve"
+	R.queue[0].id = "hook"
+	main.refresh()
+	await snap("6_evolve")
+	Run.evolve(R, "hook", 1)
+	R.queue = [{type = "join", who = Run._prisoner(R)}]
+	main.refresh()
+	await snap("6_join")
+	R.queue = [{type = "spoils", gold = 23, crates = 1, kills = 4, best = 12, boss = false, goal = "haul"}]
+	main.refresh()
+	await snap("6_spoils")
+	R.queue = []
+	R.at = [0, 1]
+	main.refresh()
+	await snap("6_map")
+	var n := 0
+	for g in [["haul", "bell"], ["hold", "crumble"], ["ritual", "urns"], ["rescue", "bell"]]:
+		R.region = n % 3
+		R.at = [1, 0]
+		R.flood = 3
+		Run.begin_fight(R, "fight", g[0])
+		var B: Dictionary = R.battle
+		B.hazard = {kind = g[1], left = 3, next = 2}
+		if g[1] == "urns":
+			for i in 3:
+				var p := Rooms._spot(B, 4, 7)
+				E.spawn(B, "prop", "urn", p[0], p[1], {hp = 2, max = 2, name = "Bloated urn"})
+		Rooms.settle(B)
+		main.refresh()
+		var v: BattleView = main.root.get_child(0).get_child(0)
+		if n == 0: await snap("7_%s_note" % g[0])
+		if v.met:
+			v.met.queue_free()
+			v.met = null
+		v.see = false
+		await snap("7_" + g[0], 1.6)
+		if g[0] == "rescue":
+			E.set_free(B, E.cage(B))
+			v._changed()
+			await snap("7_freed", 1.5)
+		if g[1] in ["bell", "crumble"]:
+			B.round += 1
+			Rooms.turn_over(B)
+			v._changed()
+			await snap("7_%s_goes" % g[1], 0.3)
+		R.battle = null
+		n += 1
+	quit()
 
 func _go() -> void:
 	seed(11)

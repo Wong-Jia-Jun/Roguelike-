@@ -18,11 +18,36 @@ func score(B: Dictionary) -> float:
 			else:
 				s += u.hp * 0.5 + u.guard * 0.15 + u.grit * 0.4 - (1.2 if E.in_water(B, u) else 0.0)
 	s += B.haul.size() * 5
+	var g: Dictionary = B.get("goal", {})
+	if g.has("exit"):
+		var cf := E.coffin(B)
+		s -= 5.0 * steps_out(B, cf)
+	elif g.get("kind", "") == "ritual":
+		for f in E.foes(B):
+			if f.kind == "altar": s -= f.hp * 0.6 + 10
+	elif E.cage(B) != null:
+		s -= 20
+	if E.in_water(B, E.coffin(B)): s -= 6
 	var f := E.forecast(B)
 	for id in f:
 		var u = E.by_id(B, id)
 		s -= f[id] * (2.4 if u.side == "coffin" else 1.1) + (15 if f[id] >= u.hp else 0)
 	return s
+
+## How many tiles the coffin still has to be carried, going round pits and bone piles.
+func steps_out(B: Dictionary, cf: Dictionary) -> int:
+	var seen := {Vector2i(cf.x, cf.y): 0}
+	var q := [Vector2i(cf.x, cf.y)]
+	while not q.is_empty():
+		var c: Vector2i = q.pop_front()
+		if E.is_exit(B, c.x, c.y):
+			return seen[c]
+		for d in E.DIRS:
+			var n := c + Vector2i(d[0], d[1])
+			if not seen.has(n) and not (E.tile(B, n.x, n.y) in ["edge", "rock", "pit"]):
+				seen[n] = seen[c] + 1
+				q.append(n)
+	return 99
 
 func play_turn(B: Dictionary) -> void:
 	for pass_n in 1:
@@ -50,8 +75,8 @@ func play_turn(B: Dictionary) -> void:
 						if s > best:
 							best = s
 							act = [c, "", 0, 0]
-					for id in cu.skills:
-						if not Skills.is_active(id) or not E.can_use(C, cu, id):
+					for id in Skills.kit(C, cu):
+						if not E.can_use(C, cu, id):
 							continue
 						var tg := E.targets(C, cu, id)
 						if tg.size() > 7:
@@ -77,19 +102,24 @@ func _init() -> void:
 	var wins := 0
 	var ended := {}
 	var log := {}
+	var joined := 0
 	var picks := {}
+	var haz := {}
 	for n in runs:
 		var o := {seed = base * 7919 + n * 104729}
 		var cands := Run.candidates(o)
 		var crew := []
 		for i in 4:
-			crew.append(cands[i * 2 + E.rint(o, 0, 1)])
+			var c: Dictionary = cands[i * 2 + E.rint(o, 0, 1)]
+			Run.set_basics(c, E.shuffle(o, Skills.BASICS[c.cls]).slice(0, 2) if n % 2 else c.skills.slice(0, 2))
+			crew.append(c)
 		var R := Run.start(o.seed, crew)
 		var steps := 0
 		while R.over == "" and steps < 400:
 			steps += 1
 			if R.battle != null:
-				var key := "%d %s" % [R.region, R.node]
+				var goal: String = R.battle.goal.kind
+				var key := "%d %s" % [R.region, goal if goal != "" else R.node]
 				var hp0 := 0
 				for c in Run.active_crew(R):
 					hp0 += c.hp
@@ -111,7 +141,7 @@ func _init() -> void:
 					ended[key] = ended.get(key, 0) + 1
 				var hp1 := 0
 				for u in B.units:
-					if u.side == "crew":
+					if u.side == "crew" and u.ci >= 0:
 						hp1 += u.hp
 				L.hp += hp0 - hp1
 				L.coffin += cf0 - E.coffin(B).hp
@@ -122,13 +152,24 @@ func _init() -> void:
 				break
 			if q.is_empty():
 				Run.travel(R, E.pick(R, Run.open_nodes(R)))
+				if R.battle != null: haz[R.battle.hazard.kind] = haz.get(R.battle.hazard.kind, 0) + 1
 				continue
 			match q.type:
 				"region", "spoils", "taken":
 					Run.done(R)
 				"relic":
 					Run.take_relic(R, q.picks[0])
+				"join":
+					var low := -1
+					for i in R.crew.size():
+						if R.crew[i].gone or (R.crew[i].hp < 5 and low < 0): low = i
+					joined += 1
+					Run.join(R, low)
 				"draft":
+					var raw := Skills.raw(R.crew[q.ci])
+					if not raw.is_empty() and (q.picks.is_empty() or E.rnd(R) < 0.4):
+						Run.evolve(R, E.pick(R, raw), E.rint(R, 1, 2))
+						continue
 					var top := ""
 					var ts := -1.0
 					for id in q.picks:
@@ -162,6 +203,7 @@ func _init() -> void:
 		if R.over == "win":
 			wins += 1
 		print("run %d: %s region %d, fights %d, kills %d, best hit %d, levels %s, hexes %s, relics %d, coffin %d" % [n, R.over, R.region, R.fights, R.kills, R.best, R.crew.map(func(c): return c.level), R.crew.map(func(c): return c.hexes.size()), R.relics.size(), R.coffin.hp])
+	print("joined %d, hazards %s" % [joined, haz])
 	print("WINS %d / %d" % [wins, runs])
 	var keys := log.keys()
 	keys.sort()
