@@ -6,6 +6,8 @@ var root: Control
 var hires := []
 var picked := []
 var hire_seed := {}
+var taught := {} # hire -> the retired crew member teaching them
+var terms := 0
 
 func _ready() -> void:
 	Sfx.root = self
@@ -75,11 +77,12 @@ func title() -> void:
 	var s := _clear("title")
 	_put(s, UI.label("Bury the King", 108, UI.BONE, "title", true), 140, 6, 1000, 110)
 	var v := VBoxContainer.new()
-	_put(s, v, 40, 470, 250, 0)
+	_put(s, v, 40, 428, 250, 0)
 	var saved := Run.load_run()
 	if not saved.is_empty():
 		v.add_child(UI.button("Carry on", func(): R = saved; refresh(), 26))
 	v.add_child(UI.button("New descent", func(): hiring(true), 26))
+	v.add_child(UI.button("The parish: %d favour%s" % [Legacy.data().favours, "" if Legacy.data().favours == 1 else "s"], parish, 20))
 	v.add_child(UI.button("Sound: %s" % ("off" if Sfx.muted else "on"), func(): Sfx.muted = not Sfx.muted; title(), 18))
 	if not OS.has_feature("web"):
 		v.add_child(UI.button("Quit", func(): get_tree().quit(), 18))
@@ -92,9 +95,10 @@ func title() -> void:
 
 func hiring(fresh := false) -> void:
 	if fresh:
-		hire_seed = {seed = randi() & 0x7fffffff}
+		hire_seed = {seed = randi() & 0x7fffffff, open = Legacy.data().open}
 		hires = Run.candidates(hire_seed)
 		picked = []
+		taught = {}
 	var s := _clear("bg_0", 0.55)
 	_headline(s, "Hire four pallbearers", "Any four. Two of a kind is allowed, and occasionally brilliant.", 14)
 	var g := GridContainer.new()
@@ -121,31 +125,65 @@ func hiring(fresh := false) -> void:
 			h.add_child(v)
 			v.add_child(UI.line(c.name, 25, UI.class_color(c.cls).lightened(0.25), "title"))
 			v.add_child(UI.line("%s %s" % [Data.RACES[c.race].name, Data.CLASSES[c.cls].name], 16))
-			v.add_child(UI.line("%d HP, Speed %d" % [c.hp, Run.speed_of(c)], 16))
-			var t := UI.label(Data.RACES[c.race].text, 15, UI.DIM)
+			v.add_child(UI.line("%d HP, Speed %d%s" % [c.hp, Run.speed_of(c), ", level %d" % c.level if c.level > 1 else ""], 16, UI.GOLD if c.level > 1 else UI.BONE))
+			v.add_child(UI.line(Folk.QUIRKS[c.quirks[0]].name, 17, UI.TEAL, "bold"))
+			var t := UI.label("%s %s" % [Folk.QUIRKS[c.quirks[0]].up, Folk.QUIRKS[c.quirks[0]].down], 14, UI.DIM)
 			t.custom_minimum_size.x = 166
 			v.add_child(t)
-			var id: String = c.skills[-1]
-			d.box.add_child(UI.label("Already knows %s" % Skills.DATA[id].name, 17, UI.GOLD, "bold"))
-			d.box.add_child(UI.rich(Skills.DATA[id].text, 16))
-			d.node.tooltip_text = UI.tip("%s\n\n%s" % [Data.CLASSES[c.cls].text, "\n\n".join(c.skills.map(func(q): return UI.skill_tip(q)))])
+			var id: String = _knows(c)[0]
+			d.box.add_child(UI.label("Already knows %s" % " and ".join(_knows(c).map(func(q): return Skills.of(c, q).name)), 16 if _knows(c).size() > 1 else 17, UI.GOLD, "bold"))
+			d.box.add_child(UI.rich(Skills.of(c, id).text if _knows(c).size() == 1 else Skills.of(c, id).get("adds", ""), 16))
+			d.node.tooltip_text = UI.tip("%s: %s\n\n%s\n\n%s" % [Data.RACES[c.race].name, Data.RACES[c.race].text, Data.CLASSES[c.cls].text, "\n\n".join(_knows(c).map(func(q): return UI.skill_tip(q, Skills.path(c, q))))])
 			g.add_child(d.node)
 	_put(s, UI.button("Back", title, 18), 22, 654, 110, 46)
 	_put(s, UI.button("See who else is about", func(): hiring(true), 18), 144, 654, 210, 46)
+	_terms(s)
 	var go := UI.button("Choose skills" if picked.size() == 4 else "Pick %d more" % (4 - picked.size()), func():
 		packing(), 24)
 	go.disabled = picked.size() != 4
 	_put(s, go, 1028, 646, 230, 58)
+
+## What someone knows besides their basics.
+func _knows(c: Dictionary) -> Array:
+	return c.skills.filter(func(k): return not Skills.BASICS[c.cls].has(k))
+
+## How hard the descent is, stepped through with two arrows.
+func _terms(s: Control) -> void:
+	var top := Legacy.hardest()
+	var t := Legacy.terms(terms)
+	var down := UI.button("<", func(): terms -= 1; hiring(), 20)
+	down.disabled = terms <= -1
+	_put(s, down, 374, 654, 40, 46)
+	var up := UI.button(">", func(): terms += 1; hiring(), 20)
+	up.disabled = terms >= top
+	up.tooltip_text = "" if terms < top or top == Legacy.TERMS.size() - 1 else "Bury the King on these terms to open harsher ones."
+	_put(s, up, 960, 654, 40, 46)
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", UI.box(Color(UI.DARK, 0.92), UI.INK, 3, 5))
+	_put(s, p, 420, 646, 534, 60)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	p.add_child(v)
+	v.add_child(UI.label("The bishop's terms: %s%s" % [t.name, " (%d of %d)" % [terms, Legacy.TERMS.size() - 1] if terms > 0 else ""], 18, UI.GOLD if terms <= 0 else UI.RED.lightened(0.25), "bold", true))
+	v.add_child(UI.label(t.text + (" And everything milder." if terms > 1 else "") + (" Pays %d%% more favours." % (terms * 20) if terms > 0 else ""), 15, UI.DIM, "body", true))
+	if terms > 1:
+		p.tooltip_text = "\n".join(range(1, terms + 1).map(func(i): return "%s: %s" % [Legacy.TERMS[i].name, Legacy.TERMS[i].text]))
 
 ## Each hire brings two of their class's five basics.
 func packing() -> void:
 	var s := _clear("bg_0", 0.6)
 	_headline(s, "What do they bring?", "Two basics each, on top of what they already know. The rest can still be learned on the way down.", 6)
 	var ready := true
+	# with somebody retired to learn from, there is a row for it under each name
+	var school: bool = picked.any(func(i): return not Legacy.teachers(hires[i].cls).is_empty())
+	var top := 226 if school else 200
+	var step := 84 if school else 87
+	for who in taught.keys():
+		if not picked.has(who): taught.erase(who)
 	for n in picked.size():
 		var c: Dictionary = hires[picked[n]]
 		var x := 20 + n * 313
-		var two: Array = c.skills.slice(0, -1)
+		var two: Array = c.skills.filter(func(k): return Skills.BASICS[c.cls].has(k))
 		ready = ready and two.size() == 2
 		_put(s, UI.figure(c.cls, c.race, 74, 84), x, 104)
 		var v := VBoxContainer.new()
@@ -153,10 +191,11 @@ func packing() -> void:
 		_put(s, v, x + 80, 110)
 		v.add_child(UI.line(c.name, 24, UI.class_color(c.cls).lightened(0.25), "title"))
 		v.add_child(UI.line("%s %s" % [Data.RACES[c.race].name, Data.CLASSES[c.cls].name], 15, UI.DIM))
-		var has := UI.line("Knows %s" % Skills.DATA[c.skills[-1]].name, 16, UI.GOLD, "bold")
+		var has := UI.line("Knows %s" % " and ".join(_knows(c).map(func(q): return Skills.of(c, q).name)), 16 if _knows(c).size() == 1 else 13, UI.GOLD, "bold")
 		has.mouse_filter = Control.MOUSE_FILTER_STOP
-		has.tooltip_text = UI.tip(UI.skill_tip(c.skills[-1]))
+		has.tooltip_text = UI.tip("\n\n".join(_knows(c).map(func(q): return UI.skill_tip(q, Skills.path(c, q)))))
 		v.add_child(has)
+		if school: _school(s, picked[n], x)
 		for i in 5:
 			var id: String = Skills.BASICS[c.cls][i]
 			var on := two.has(id)
@@ -167,19 +206,93 @@ func packing() -> void:
 					two.append(id)
 				Run.set_basics(c, two)
 				Sfx.play("tap")
-				packing(), Vector2(303, 86), UI.GOLD if on else UI.INK, 7)
+				packing(), Vector2(303, step - 1), UI.GOLD if on else UI.INK, 7 if not school else 5)
 			d.box.add_theme_constant_override("separation", 1)
 			d.box.add_child(UI.line("%s   %d Vigor" % [Skills.DATA[id].name, Skills.DATA[id].cost], 17, UI.GOLD if on else UI.BONE, "bold"))
 			d.box.add_child(UI.rich(Skills.DATA[id].text, 14, UI.BONE if on else UI.DIM))
 			d.node.modulate = Color.WHITE if on else Color(0.8, 0.78, 0.8)
 			d.node.tooltip_text = UI.tip(UI.skill_tip(id))
-			_put(s, d.node, x, 200 + i * 87)
+			_put(s, d.node, x, top + i * step)
 	_put(s, UI.button("Back", hiring, 18), 22, 660, 110, 46)
 	var go := UI.button("Set off" if ready else "Two basics each", func():
-		R = Run.start(randi() & 0x7fffffff, picked.map(func(i): return hires[i]))
+		for i in taught: Legacy.teach(hires[i], taught[i])
+		taught = {}
+		R = Run.start(randi() & 0x7fffffff, picked.map(func(i): return hires[i]), Legacy.data().open, terms)
 		refresh(), 24)
 	go.disabled = not ready
 	_put(s, go, 1028, 652, 230, 54)
+
+## Who teaches this hire, if anyone: click to go through the retired crew of their class.
+func _school(s: Control, who: int, x: float) -> void:
+	var c: Dictionary = hires[who]
+	var can: Array = Legacy.teachers(c.cls).filter(func(t): return not taught.keys().any(func(k): return k != who and taught[k] == t))
+	var t = taught.get(who)
+	var full: bool = t == null and taught.size() >= Legacy.pupils()
+	var b := UI.button("Pupil of %s: %s" % [t.name, Skills.at(t.skill, t.k).name] if t != null else ("Learn from a retired %s" % Data.CLASSES[c.cls].name if not can.is_empty() else "No retired %s to teach" % Data.CLASSES[c.cls].name), func():
+		var i: int = can.find(t) + 1
+		if i < can.size(): taught[who] = can[i]
+		else: taught.erase(who)
+		packing(), 15)
+	b.disabled = can.is_empty() or full
+	b.clip_text = true
+	if t != null:
+		b.add_theme_stylebox_override("normal", UI.box(UI.PANEL2, UI.GOLD))
+		b.tooltip_text = UI.tip("%s, retired at level %d. This is their only lesson.\n\n%s%s" % [t.name, t.level, UI.skill_tip(t.skill, t.k), "\n\nTheir habits rub off too.\n" + Folk.line(t.quirk) if t.quirk != "" else ""])
+	elif full:
+		b.tooltip_text = "Only %d pupil%s each descent." % [Legacy.pupils(), "" if Legacy.pupils() == 1 else "s"]
+	_put(s, b, x, 190, 303, 32)
+
+# ---------- the parish: what outlasts a descent
+func parish() -> void:
+	var L := Legacy.data()
+	var s := _clear("bg_0", 0.6)
+	_headline(s, "The parish", "Every descent earns favours, win or lose. %d descent%s so far, %d King%s buried." % [L.runs, "" if L.runs == 1 else "s", L.wins, "" if L.wins == 1 else "s"], 10)
+	_put(s, UI.line("%d favour%s to spend" % [L.favours, "" if L.favours == 1 else "s"], 26, UI.GOLD, "bold"), 30, 112)
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 10)
+	g.add_theme_constant_override("v_separation", 8)
+	_put(s, g, 30, 152)
+	for id in Legacy.GOODS:
+		var o: Dictionary = Legacy.GOODS[id]
+		var got: bool = L.open.has(id)
+		var d := UI.card(func(): Sfx.play("win"); Legacy.buy(id); parish(), Vector2(385, 116), UI.GOLD if got else UI.INK, 9)
+		var h := HBoxContainer.new()
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		d.box.add_child(h)
+		h.add_child(UI.pic(o.icon, 66, 84))
+		var v := VBoxContainer.new()
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_theme_constant_override("separation", 0)
+		h.add_child(v)
+		v.add_child(UI.line("%s   %s" % [o.name, "yours" if got else "%d favours" % o.cost], 18, UI.GOLD, "bold"))
+		var t := UI.rich(o.text, 15)
+		t.custom_minimum_size.x = 280
+		v.add_child(t)
+		if got or L.favours < o.cost:
+			d.node.disabled = true
+			if not got: d.node.modulate = Color(0.66, 0.62, 0.66)
+		g.add_child(d.node)
+	_put(s, UI.line("The almshouse", 28, UI.BONE, "title"), 840, 108)
+	_put(s, UI.label("Retired crew each teach one pupil: a skill, just as they knew it, and their own quirk." if not L.hall.is_empty() else "Nobody has retired yet. After a win, or a descent of at least 4 fights, one of the crew can come home and teach.", 16, UI.DIM), 840, 146, 410, 50)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	_put(s, col, 840, 200)
+	for t in L.hall:
+		var d := UI.card(null, Vector2(410, 68), UI.class_color(t.cls).darkened(0.35), 6)
+		var h := HBoxContainer.new()
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		d.box.add_child(h)
+		h.add_child(UI.figure(t.cls, t.race, 48, 54))
+		var v := VBoxContainer.new()
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_theme_constant_override("separation", 0)
+		h.add_child(v)
+		v.add_child(UI.line("%s, %s, level %d" % [t.name, Data.CLASSES[t.cls].name, t.level], 17, UI.class_color(t.cls).lightened(0.25), "bold"))
+		v.add_child(UI.line("Teaches %s%s" % [Skills.at(t.skill, t.k).name, ". " + Folk.QUIRKS[t.quirk].name if t.quirk != "" else ""], 16))
+		d.node.tooltip_text = UI.tip(UI.skill_tip(t.skill, t.k) + ("\n\n" + Folk.line(t.quirk) if t.quirk != "" else ""))
+		col.add_child(d.node)
+	_put(s, UI.button("Back", title, 20), 30, 654, 130, 50)
 
 # ---------- shared frame for everything between fights
 func _frame(s: Control) -> void:
@@ -227,7 +340,14 @@ func _frame(s: Control) -> void:
 		v.add_child(UI.line("%d / %d HP   Speed %d   Curse %d / 10" % [c.hp, c.max, Run.speed_of(c), c.curse], 15))
 		v.add_child(UI.bar(c.hp, c.max, UI.GREEN, 190, 9))
 		v.add_child(UI.bar(c.curse, 10, UI.PURPLE, 190, 9))
-		d.node.tooltip_text = UI.wrap("Click to see skills.\n\n" + UI.KEYWORDS["Curse"], 58)
+		var folk: Array = c.get("quirks", []).map(Folk.line) + Folk.of(R, c).map(func(b): return "%s: %s" % [b.name, _bond_text(b.bond)])
+		d.node.tooltip_text = UI.wrap("Click to see skills.\n\n" + ("\n\n".join(folk) + "\n\n" if not folk.is_empty() else "") + UI.KEYWORDS["Curse"], 58)
+
+func _bond_text(b: Dictionary) -> String:
+	if b.perk != "":
+		var p: Dictionary = Folk.BONDS[b.perk]
+		return "%s. %s: %s%s" % [Folk.state(b), p.name, p.text, " " + Folk.SOUR if p.get("feud", false) else ""]
+	return "%s, %d of %d" % [Folk.state(b), absi(b.n), Folk.FRIEND if b.n > 0 else -Folk.FEUD]
 
 ## Everything one crew member knows.
 func sheet(ci: int) -> void:
@@ -243,9 +363,25 @@ func sheet(ci: int) -> void:
 	var f := HFlowContainer.new()
 	f.add_theme_constant_override("h_separation", 10)
 	f.add_theme_constant_override("v_separation", 8)
-	_put(veil, f, 330, 40, 930, 0)
+	_put(veil, f, 330, 24, 930, 0)
 	for id in c.skills:
 		f.add_child(_skill_card(id, null, Vector2(300, 118), 16, c).node)
+	for id in c.get("quirks", []):
+		var k: Dictionary = Folk.QUIRKS[id]
+		var d := UI.card(null, Vector2(300, 118), UI.TEAL.darkened(0.25), 10)
+		d.box.add_child(UI.line(k.name, 21, UI.TEAL, "title"))
+		d.box.add_child(UI.rich("%s %s" % [k.up, k.down], 16))
+		d.node.tooltip_text = UI.tip(("A scar" if k.get("scar", false) else "A quirk") + "\n" + k.up)
+		f.add_child(d.node)
+	var ties := Folk.of(R, c)
+	if not ties.is_empty():
+		var d := UI.card(null, Vector2(300, 118), UI.RED.darkened(0.25), 10)
+		d.box.add_theme_constant_override("separation", 1)
+		d.box.add_child(UI.line("The others", 21, UI.RED.lightened(0.3), "title"))
+		for b in ties:
+			d.box.add_child(UI.line("%s: %s" % [b.name, Folk.BONDS[b.bond.perk].name if b.bond.perk != "" else "%s, %d of %d" % ["getting on" if b.bond.n > 0 else "on edge", absi(b.bond.n), Folk.FRIEND if b.bond.n > 0 else -Folk.FEUD]], 16, UI.GOLD if b.bond.n > 0 else UI.PURPLE))
+		d.node.tooltip_text = UI.wrap("\n\n".join(ties.map(func(b): return "%s: %s" % [b.name, _bond_text(b.bond)])) + "\n\nHelping each other in a fight, or stopping a blow meant for them, brings two people closer. Knocking into each other does not.", 58)
+		f.add_child(d.node)
 	for id in c.hexes:
 		var d := UI.card(null, Vector2(300, 118), UI.PURPLE, 10)
 		d.box.add_child(UI.label(Data.HEXES[id].name, 21, UI.PURPLE, "title"))
@@ -349,6 +485,62 @@ func _q_region(_q: Dictionary) -> void:
 	_put(s, UI.label(g.name, 92, UI.BONE, "title", true), 140, 230, 1000, 100)
 	_put(s, UI.label(g.text, 24, UI.BONE, "body", true), 290, 350, 700, 70)
 	_put(s, UI.button("Go on", _next, 26), 540, 470, 200, 60)
+	if R.region == 0:
+		# who already knows whom
+		var y := 560
+		for b in R.get("bonds", []):
+			if b.why != "":
+				_put(s, UI.label("%s and %s %s." % [b.a, b.b, b.why], 20, UI.GOLD if b.n > 0 else UI.PURPLE.lightened(0.2), "body", true), 190, y, 900, 28)
+				y += 32
+
+## Two people settle into being friends, or enemies.
+func _q_bond(q: Dictionary) -> void:
+	var s := _clear("bg_%d" % R.region, 0.6)
+	_headline(s, "%s and %s cannot stand each other" % [q.a, q.b] if q.feud else "%s and %s have become friends" % [q.a, q.b], (Folk.SOUR + " What else comes of it?") if q.feud else "Choose what comes of it. It lasts for the rest of the descent.", 62)
+	_two(s, q)
+	for i in q.picks.size():
+		var id: String = q.picks[i]
+		var d := UI.card(func(): Sfx.play("win"); Folk.settle(R, id); refresh(), Vector2(290, 260), UI.PURPLE if q.feud else UI.GOLD, 18)
+		d.box.add_child(UI.pic("m_feud" if q.feud else "m_bond", 72, 72))
+		d.box.add_child(UI.label(Folk.BONDS[id].name, 27, UI.PURPLE if q.feud else UI.GOLD, "title", true))
+		d.box.add_child(UI.rich(Folk.BONDS[id].text, 19, UI.BONE, true))
+		d.node.tooltip_text = UI.wrap(UI.glossary(Folk.BONDS[id].text), 58)
+		_put(s, d.node, 342 + i * 306, 200)
+	if q.feud:
+		_put(s, UI.button("Make them shake hands: both gain 2 Curse", func(): Folk.settle(R, ""); refresh(), 18), 440, 510, 400, 48)
+	_frame(s)
+
+func _two(s: Control, q: Dictionary, w := 230.0, left := 70.0) -> void:
+	for c in R.crew:
+		if c.name in [q.a, q.b]:
+			var first: bool = c.name == q.a
+			_put(s, UI.figure(c.cls, c.race, w, w * 1.09), left if first else 1280 - left - w, 210)
+			_put(s, UI.label(c.name, 24, UI.class_color(c.cls).lightened(0.25), "title", true), left if first else 1280 - left - w, 214 + w * 1.09, w, 30)
+
+func _q_peace(q: Dictionary) -> void:
+	var s := _clear("bg_%d" % R.region, 0.6)
+	_headline(s, "%s and %s have made up" % [q.a, q.b], "Nobody knows who said sorry. Both say it was the other one. The feud is over.", 62)
+	_two(s, q)
+	_put(s, UI.button("About time", _next, 24), 540, 330, 200, 60)
+	_frame(s)
+
+func _q_scar(q: Dictionary) -> void:
+	var c: Dictionary = R.crew[q.ci]
+	var s := _clear("bg_%d" % R.region, 0.6)
+	_headline(s, "%s will carry that one" % c.name, "They fell, and got up different. Choose the scar. Nobody gets more than one.", 62)
+	_put(s, UI.figure(c.cls, c.race, 270, 300), 130, 210)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 20)
+	_put(s, h, 450, 230)
+	for id in q.picks:
+		var x: Dictionary = Folk.QUIRKS[id]
+		var d := UI.card(func(): Sfx.play("grab"); Run.take_scar(R, id); refresh(), Vector2(310, 240), UI.TEAL, 20)
+		d.box.add_child(UI.label(x.name, 32, UI.TEAL, "title"))
+		d.box.add_child(UI.rich(x.up, 21))
+		d.box.add_child(UI.label(x.down, 19, UI.RED.lightened(0.2)))
+		d.node.tooltip_text = UI.wrap(UI.glossary(x.up), 58)
+		h.add_child(d.node)
+	_frame(s)
 
 func _q_ambush(q: Dictionary) -> void:
 	R.queue.pop_front()
@@ -371,7 +563,11 @@ func _q_spoils(q: Dictionary) -> void:
 		v.add_child(UI.pic(t[0], 90, 90))
 		v.add_child(UI.label(t[1], 24, UI.GOLD, "bold", true))
 		h.add_child(p)
-	_put(s, UI.button("Take it", _next, 26), 540, 480, 200, 60)
+	var y := 438
+	for b in q.get("close", []).slice(0, 3):
+		_put(s, UI.label("%s and %s %s" % [b[0], b[1], "grew closer" if b[2] > 0 else "got on each other's nerves"], 19, UI.GOLD if b[2] > 0 else UI.PURPLE.lightened(0.2), "body", true), 340, y, 600, 24)
+		y += 24
+	_put(s, UI.button("Take it", _next, 26), 540, 520, 200, 60)
 	_frame(s)
 
 func _q_relic(q: Dictionary) -> void:
@@ -526,18 +722,22 @@ func _q_event(q: Dictionary) -> void:
 	p.add_theme_stylebox_override("panel", UI.box(Color(UI.PANEL, 0.96), UI.INK, 4, 24))
 	_put(s, p, 240, 84, 800, 0)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
+	v.add_theme_constant_override("separation", 9 if not q.has("result") else 14)
 	p.add_child(v)
-	v.add_child(UI.label(ev.title, 42, UI.GOLD, "title"))
-	v.add_child(UI.label(q.get("result", ev.text), 22))
+	v.add_child(UI.label(Run.tell(R, q, ev.title), 40, UI.GOLD, "title"))
+	v.add_child(UI.label(q.result if q.has("result") else Run.tell(R, q, ev.text), 21))
+	if q.has("a"): _two(s, q, 196, 20)
+	if q.has("quirk"):
+		v.add_child(UI.rich("%s has changed. %s" % [q.one, Folk.line(q.quirk)], 19, UI.TEAL))
 	if q.has("result"):
 		v.add_child(UI.button("Go on", _next, 24))
 	else:
-		for i in ev.choices.size():
+		var on: Array = Run.choices(R, q, true)
+		for i in on:
 			var c: Dictionary = ev.choices[i]
-			var d := UI.card(func(): Run.choose_event(R, i); refresh(), Vector2(740, 78), UI.INK, 11)
-			d.box.add_child(UI.label(c.label, 22, UI.BONE, "bold"))
-			d.box.add_child(UI.rich(c.hint, 17, UI.GOLD))
+			var d := UI.card(func(): Run.choose_event(R, i); refresh(), Vector2(740, 78 if on.size() < 4 else 68), UI.GOLD if c.has("who") else UI.INK, 11 if on.size() < 4 else 7)
+			d.box.add_child(UI.label(Run.tell(R, q, c.label, c), 22 if on.size() < 4 else 20, UI.BONE, "bold"))
+			d.box.add_child(UI.rich(Run.tell(R, q, c.hint, c), 17 if on.size() < 4 else 16, UI.GOLD))
 			d.node.tooltip_text = UI.wrap(UI.glossary(c.hint), 58)
 			if R.gold < c.get("need", 0):
 				d.node.disabled = true
@@ -553,8 +753,8 @@ func _q_camp(q: Dictionary) -> void:
 	h.add_theme_constant_override("separation", 12)
 	_put(s, h, 40, 340)
 	for k in Run.CAMP:
-		var d := UI.card(func(): Sfx.play("heal"); Run.camp(R, k); refresh(), Vector2(230, 170), UI.INK, 16)
-		d.box.add_child(UI.label(Run.CAMP[k][0], 26, UI.GOLD, "title"))
+		var d := UI.card(func(): Sfx.play("heal"); Run.camp(R, k); refresh(), Vector2(190, 190), UI.INK, 13)
+		d.box.add_child(UI.label(Run.CAMP[k][0], 24, UI.GOLD, "title"))
 		d.box.add_child(UI.rich(Run.CAMP[k][1], 19))
 		d.node.tooltip_text = UI.wrap(UI.glossary(Run.CAMP[k][1]), 58)
 		if q.done.has(k):
@@ -623,5 +823,45 @@ func ending() -> void:
 		v.add_child(UI.label("%s, level %d" % [c.name, c.level], 19, UI.class_color(c.cls).lightened(0.25), "bold", true))
 		v.add_child(UI.label("Stayed below" if c.gone else ", ".join(c.hexes.map(func(k): return Data.HEXES[k].name)), 16, UI.PURPLE, "body", true))
 		h.add_child(v)
-	_put(s, UI.label("%d fights, %d foes put down, best hit %d" % [R.fights, R.kills, R.best], 20, UI.GOLD, "bold", true), 290, 556, 700, 30)
-	_put(s, UI.button("Back to the surface", title, 24), 510, 610, 260, 60)
+	_put(s, UI.label("%d fights, %d foes put down, best hit %d" % [R.fights, R.kills, R.best], 20, UI.GOLD, "bold", true), 290, 560, 700, 26)
+	_put(s, UI.button("Back to the surface", title, 24), 510, 636, 260, 56)
+	Legacy.pay(R)
+	var owed := UI.label("The parish owes you %d favour%s: %s" % [R.paid, "" if R.paid == 1 else "s", ", ".join(Legacy.owed(R).map(func(q): return "%s %+d" % [q[0], q[1]]))], 18, UI.TEAL, "body", true)
+	_put(s, owed, 190, 586, 900, 26)
+	if R.has("retired"):
+		_put(s, UI.label("%s has a bed in the almshouse, and a lesson to teach." % R.retired, 19, UI.GOLD, "bold", true), 340, 520, 600, 26)
+	elif Legacy.can_retire(R):
+		_put(s, UI.button("Choose who retires and teaches" if won else "One of them crawled home. Choose who", func(): retiring(0, ""), 20), 440, 512, 400, 46)
+
+## One of the crew goes home for good, and keeps one skill to teach.
+func retiring(who: int, skill: String) -> void:
+	var left := Run.active_crew(R)
+	var c: Dictionary = left[who]
+	var can := Legacy.lessons(c)
+	if not can.has(skill):
+		skill = can[0]
+	var s := _clear("bg_%d" % R.region, 0.6)
+	_headline(s, "Who goes home?", "They teach one hire of their class one skill, exactly as they know it now, and their quirk with it.", 14)
+	for i in left.size():
+		var m: Dictionary = left[i]
+		var d := UI.card(func(): retiring(i, ""), Vector2(290, 110), UI.GOLD if i == who else UI.class_color(m.cls).darkened(0.4), 8)
+		var h := HBoxContainer.new()
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		d.box.add_child(h)
+		h.add_child(UI.figure(m.cls, m.race, 80, 90))
+		h.add_child(UI.line("%s\n%s, level %d" % [m.name, Data.CLASSES[m.cls].name, m.level], 19, UI.class_color(m.cls).lightened(0.25), "bold"))
+		_put(s, d.node, 30 + i * 306, 120)
+	var f := HFlowContainer.new()
+	f.add_theme_constant_override("h_separation", 10)
+	f.add_theme_constant_override("v_separation", 8)
+	_put(s, f, 30, 250, 1230, 0)
+	for id in can:
+		var d := _skill_card(id, func(): retiring(who, id), Vector2(298, 118), 15, c)
+		if id == skill:
+			d.node.add_theme_stylebox_override("normal", UI.box(UI.PANEL2, UI.GOLD, 5))
+		f.add_child(d.node)
+	_put(s, UI.button("Back", ending, 18), 30, 654, 130, 46)
+	_put(s, UI.button("%s retires, and teaches %s" % [c.name, Skills.of(c, skill).name], func():
+		Sfx.play("win")
+		Legacy.retire(R, c, skill)
+		ending(), 22), 680, 648, 570, 56)

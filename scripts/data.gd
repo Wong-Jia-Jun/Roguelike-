@@ -16,6 +16,8 @@ const RACES := {
 	"orc": {name = "Orc", hp = 2, text = "+2 max HP. Deals 2 more at half HP or less."},
 	"goblin": {name = "Goblin", hp = -1, text = "Light fingers: +7 gold after every fight. 1 less max HP."},
 	"ratfolk": {name = "Ratfolk", speed = 3, text = "First out of the door: +3 Speed, and +1 Vigor on the first turn of a fight."},
+	"toad": {name = "Toadfolk", lock = "toad", speed = -1, text = "Water never curses them, and starting a turn in it gives 3 Guard. -1 Speed."},
+	"revenant": {name = "Revenant", lock = "revenant", hp = -3, text = "Has died before: once a fight, gets back up with 4 HP. 3 less max HP."},
 }
 
 const NAMES := {
@@ -25,6 +27,8 @@ const NAMES := {
 	orc = ["Grusha", "Mogg", "Thokk", "Urda", "Bolg", "Yazga"],
 	goblin = ["Snikt", "Pim", "Wretch", "Nettle", "Fidge", "Oggle"],
 	ratfolk = ["Scuttle", "Tamsin", "Rook", "Cheddrick", "Whisk", "Pell"],
+	toad = ["Bufo", "Marl", "Croakley", "Glim", "Natter", "Ooze"],
+	revenant = ["Late Edith", "Old Tom", "Morwen", "Grey Agnes", "Hollow Jack", "Ex-Miller"],
 }
 
 ## Hexes: a full Curse meter changes someone for good. Each one is a gift with a bill attached.
@@ -58,6 +62,13 @@ const RELICS := {
 	"waxboots": {name = "Waxed Boots", text = "Standing in water no longer curses anyone."},
 	"gloves": {name = "Pallbearer's Gloves", text = "Crew beside the coffin deal 1 more."},
 	"holywater": {name = "Leaking Font", text = "Foes start each fight Wet."},
+	"hound": {name = "A Good Dog, Once", found = true, text = "One random foe starts each fight Stunned."},
+	"yoke": {name = "Bearer's Yoke", lock = "cellar", text = "Carrying the coffin costs no Vigor."},
+	"horn": {name = "Shared Drinking Horn", lock = "cellar", text = "Crew with a friend beside them deal 1 more."},
+	"whetstone": {name = "Grave Whetstone", lock = "cellar", text = "The first hit each crew member lands in a fight deals 3 more."},
+	"lantern": {name = "Witch Lantern", rare = true, lock = "crypt", text = "Every round, Wet foes gain 2 Sin."},
+	"knot": {name = "Bell-Ringer's Knot", rare = true, lock = "crypt", text = "When a Chained foe dies, every other Chained foe takes 3."},
+	"anvil": {name = "Pocket Anvil", rare = true, lock = "crypt", text = "Using an evolved skill gives 2 Guard."},
 	"twicebell": {name = "Twice-Rung Bell", rare = true, text = "Every fifth skill used in a fight happens again, for free."},
 	"blackcandle": {name = "Black Candle", rare = true, text = "Sin hurts twice."},
 	"courtesy": {name = "Executioner's Courtesy", rare = true, text = "Killing a foe with exactly enough damage gives 2 Vigor."},
@@ -92,39 +103,111 @@ const BARKS := {
 
 ## What a choice can do: gold, flood, hp (all), hp_one, curse (all), curse_one, coffin, relic (n to pick from),
 ## rare, draft (skills learned), hex, fight, recruit. `odds` picks between two outcomes.
+## Things for one person: hp_one, curse_one, max_one, draft_one, quirk_one ("new" swaps the one they were born with, or an id), unscar, unhex.
+## Between people: bond (the two in the story), bond_all.
+## `who` on a choice means only someone like that can do it: {cls | race | quirk | any = "hexed"/"scarred"/"friends"}. They are {who} in
+## the text and the one it happens to. An event with `pair` is about two of the crew, {a} and {b}; `on` picks which one it happens to.
 const EVENTS := {
 	"mirror": {title = "A mirror that is running late", text = "A tall mirror leans in the passage. Your reflections arrive a moment after you do, and one of them does not look pleased to see you.", choices = [
 		{label = "Let it have a good look", hint = "One crew member is Hexed", out = {hex = 1, text = "The reflection steps out, shakes hands, and steps back in wearing the wrong face."}},
+		{label = "{who} waves first", who = {any = "hexed"}, hint = "{who} gains 5 max HP", out = {max_one = 5, text = "It has seen worse. It waves back, and looks almost proud."}},
 		{label = "Break it and pocket the frame", hint = "+35 gold. Everyone gains 2 Curse", out = {gold = 35, curse = 2, text = "Seven years of bad luck, split four ways, is under two each."}},
 		{label = "Walk past it backwards", hint = "Nothing happens", out = {text = "It seems grateful."}}]},
 	"baker": {title = "The night baker", text = "A dead woman is pulling loaves from an oven set in the wall. \"They come back for the bread,\" she says. \"Everyone comes back for the bread.\"", choices = [
 		{label = "Eat", hint = "Everyone heals 6. Water rises 1", out = {hp = 6, flood = 1, text = "It tastes of childhood, and only slightly of bone meal."}},
+		{label = "{who} shows her a better way to knead", who = {race = "dwarf"}, hint = "Everyone heals 10", out = {hp = 10, text = "The argument about rye lasts an hour. Both of them enjoy it enormously."}},
 		{label = "Ask for the recipe", hint = "Learn 1 skill. Lose 3 HP each", out = {draft = 1, hp = -3, text = "The oven is hotter than it looks. The lesson sticks."}},
 		{label = "Take the shovel she is using", hint = "Gain loot. Everyone gains 1 Curse", out = {relic = 1, only = "shovel", curse = 1, text = "She finishes the batch with her hands, looking at you the whole time."}}]},
 	"tollgate": {title = "A gate with an opinion", text = "An iron gate blocks the way. It has a mouth. \"One of you is worth less than the others,\" it says. \"Who?\"", choices = [
 		{label = "Name someone", hint = "One crew member gains 5 Curse. +1 loot, pick from 2", out = {curse_one = 5, relic = 2, text = "Nobody speaks for a while afterwards. The gate, at least, is delighted."}},
 		{label = "Pay it to mind its business", hint = "-25 gold", need = 25, out = {gold = -25, text = "\"Lovely group,\" it says. \"No weak links at all.\""}},
+		{label = "\"Nobody,\" says {who}", who = {any = "friends"}, hint = "Loot, pick from 2", out = {relic = 2, text = "The gate has not been told no in a very long time. It opens, and it is crying a little."}},
 		{label = "Ram it with the coffin", hint = "Coffin loses 3 HP", out = {coffin = -3, text = "From inside the coffin: \"Was that a DOOR?\""}}]},
 	"cards": {title = "Cards with the dead", text = "Three skeletons are playing for finger bones and are one player short. The pot holds something that is definitely not a finger bone.", choices = [
 		{label = "Sit down and play fair", hint = "Half the time: loot, pick from 3. Otherwise: -20 gold", need = 20, out = {odds = 0.5, win = {relic = 3, text = "You win. They applaud, which takes them a moment to arrange."}, lose = {gold = -20, text = "They have had two hundred years to practise."}}},
+		{label = "{who} offers to deal", who = {race = "goblin"}, hint = "Loot, pick from 3", out = {relic = 3, text = "There are now nine aces on the table. Nobody can work out how to object."}},
 		{label = "Cheat", hint = "Loot, pick from 3, then an elite fight", out = {relic = 3, fight = "elite", text = "They notice. Three chairs scrape back."}},
 		{label = "Just watch", hint = "Everyone loses 1 Curse", out = {curse = -1, text = "It is oddly soothing."}}]},
 	"well": {title = "The wishing well, still accepting", text = "Coins glitter at the bottom of a well, and among them something is glittering back.", choices = [
 		{label = "Climb down", hint = "+45 gold. One crew member loses 6 HP", out = {gold = 45, hp_one = -6, text = "It let go eventually. It kept a boot."}},
 		{label = "Throw in 30 gold and wish hard", hint = "Learn 2 skills", need = 30, out = {gold = -30, draft = 2, text = "The well considers it, and burps."}},
+		{label = "{who} just swims down", who = {race = "toad"}, hint = "+45 gold", out = {gold = 45, text = "There is a splash, a long quiet, and then a great deal of wet money."}},
 		{label = "Pull out the plug", hint = "Water falls by 3", out = {flood = -3, text = "Somewhere below, something says a word you did not know wells knew."}}]},
 	"carpenter": {title = "The coffin-maker's ghost", text = "\"That is one of mine,\" says the ghost, running a hand through the lid. \"Look at the state of it. What have you been doing to her?\"", choices = [
 		{label = "Let him work", hint = "Coffin repaired 8. Water rises 2", out = {coffin = 8, flood = 2, text = "He hums while he planes. The King complains about the noise."}},
 		{label = "Ask him to make it stronger", hint = "Coffin max HP +4. -20 gold", need = 20, out = {gold = -20, coffin_max = 4, text = "Oak, iron, and a small carved apology."}},
+		{label = "{who} holds the other end", who = {cls = "knight"}, hint = "Coffin repaired 6 and +2 max HP", out = {coffin = 6, coffin_max = 2, text = "He has not had an apprentice in ninety years. He only shouts twice."}},
 		{label = "Ask what is really inside", hint = "Everyone gains 2 Curse. Learn 1 skill", out = {curse = 2, draft = 1, text = "He tells you. It is worth knowing. You wish you did not."}}]},
 	"prisoner": {title = "Somebody in a cage", text = "A figure hangs in an iron cage over the path. \"Three days,\" they say. \"Or years. I am very good at something useful, I promise.\"", choices = [
 		{label = "Cut them down", hint = "If the crew is short, they join. Otherwise +25 gold", out = {recruit = 1, else_gold = 25, text = "They land badly and get up smiling."}},
 		{label = "Ask what they did first", hint = "Learn 1 skill. Water rises 2", out = {draft = 1, flood = 2, text = "It is a long story with several instructive parts."}},
+		{label = "{who} knows this lock", who = {cls = "ranger"}, hint = "+30 gold. {who} learns 1 skill", out = {gold = 30, draft_one = 1, text = "The stranger pays in advance, and in advice."}},
 		{label = "Check the cage for a trap", hint = "Half the time: +40 gold. Otherwise a fight", out = {odds = 0.5, win = {gold = 40, text = "No trap. Just a very well-paid locksmith's wages, sewn in the lining."}, lose = {fight = "fight", text = "It was a trap. They look genuinely sorry about it."}}}]},
 	"relicseller": {title = "Bones, half price", text = "A pardoner has set up a stall in the middle of nowhere at all. Every bone is a saint's. Several saints appear to have had three arms.", choices = [
 		{label = "Buy the one that is humming", hint = "-40 gold. Rare loot, pick from 2", need = 40, out = {gold = -40, relic = 2, rare = true, text = "It stops humming the moment you pay, then starts again, lower."}},
 		{label = "Buy a pardon", hint = "-15 gold. Everyone loses 3 Curse", need = 15, out = {gold = -15, curse = -3, text = "The ink is still wet. It works anyway."}},
+		{label = "{who} asks to see his licence", who = {cls = "cleric"}, hint = "Rare loot, pick from 2", out = {relic = 2, rare = true, text = "He goes pale, then generous."}},
 		{label = "Rob him", hint = "Loot, pick from 2. Everyone gains 3 Curse", out = {relic = 2, curse = 3, text = "He forgives you on the spot, professionally, which is somehow worse."}}]},
+	"left": {title = "An argument about left", pair = true, text = "{a} says left. {b} also says left, but they are facing each other. The coffin is getting heavier.", choices = [
+		{label = "Go with {a}", hint = "+25 gold. {a} and {b} get on worse by 2", out = {gold = 25, bond = -2, text = "There was a purse down there. {b} says that is not the point."}},
+		{label = "Go with {b}", hint = "Water falls by 2. {a} and {b} get on worse by 2", out = {flood = -2, bond = -2, text = "The passage climbs, and dries. {a} says nothing, very loudly."}},
+		{label = "Put it down until they agree", hint = "{a} and {b} get on better by 3. Water rises 2", out = {flood = 2, bond = 3, text = "It takes a while. They end up agreeing about you."}}]},
+	"watch": {title = "The long watch", pair = true, text = "{a} and {b} have drawn the middle watch together. The dark is very quiet, and they are not.", choices = [
+		{label = "Let them talk", hint = "{a} and {b} get on better by 3", out = {bond = 3, text = "In the morning they finish each other's sentences. It is a bit much."}},
+		{label = "Tell them to pray instead", hint = "Everyone loses 2 Curse", out = {curse = -2, text = "They pray. Something in the wall joins in for the chorus."}},
+		{label = "Let them play for money", hint = "Half the time: +40 gold, and they get on better by 1. Otherwise they get on worse by 3", out = {odds = 0.5, win = {gold = 40, bond = 1, text = "A passing dead man asked to join. They cleaned him out together."}, lose = {bond = -3, text = "\"That card was already on the floor,\" says {a}. It was not."}}}]},
+	"letter": {title = "A letter for {a}", pair = true, text = "It is lying in the middle of the passage, dry, sealed, and addressed to {a}. Down here. {b} picked it up first.", choices = [
+		{label = "{b} hands it over", hint = "{a} loses 5 Curse. They get on better by 2", out = {on = "a", curse_one = -5, bond = 2, text = "{a} reads it twice, folds it small, and is easier to be around for a while."}},
+		{label = "{b} reads it out loud", hint = "{a} learns 1 skill. They get on worse by 3", out = {on = "a", draft_one = 1, bond = -3, text = "It was private, and it was also extremely useful."}},
+		{label = "Burn it", hint = "{a} gains 3 max HP and 2 Curse", out = {on = "a", max_one = 3, curse_one = 2, text = "\"They always did go on,\" says {a}, and stands a bit straighter."}}]},
+	"portrait": {title = "A painter with no hands", pair = true, text = "A ghost has an easel and a very good eye. \"Sit,\" it begs. \"All of you, or just {a}. I will think of something for the brushes.\"", choices = [
+		{label = "Everyone in", hint = "The whole crew gets on better by 1. Water rises 2", out = {flood = 2, bond_all = 1, text = "Nobody blinks. {b} is made to stand at the back."}},
+		{label = "Just {a}", hint = "{a} gains 4 max HP. {a} and {b} get on worse by 2", out = {on = "a", max_one = 4, bond = -2, text = "It has caught something noble in {a}. {b} asks where it was hiding."}},
+		{label = "Sell it a brush", hint = "+20 gold", out = {gold = 20, text = "It holds it in its teeth and weeps."}}]},
+	"ghoul": {title = "A ghoul, sulking", text = "It sits with its back to you, picking at the wall. The others have gone on without it. It has not noticed you, or does not care.", choices = [
+		{label = "Leave it some bread", hint = "Everyone loses 3 HP and 2 Curse", out = {hp = -3, curse = -2, text = "It eats with its back turned. As you leave, it says something that might be a name."}},
+		{label = "Jump it", hint = "A fight, then loot, pick from 2", out = {relic = 2, fight = "fight", text = "It was not alone. It was only sulking."}},
+		{label = "{who} hears its confession", who = {cls = "cleric"}, hint = "{who} loses 5 Curse. Rare loot, pick from 2", out = {curse_one = -5, relic = 2, rare = true, text = "It takes most of the night. Some of it is about you."}},
+		{label = "{who} sits down next to it", who = {quirk = "worrier"}, hint = "Everyone heals 8", out = {hp = 8, text = "It turns out it had a whole larder, and nobody to feed."}}]},
+	"statue": {title = "A sword, held out", text = "A stone knight kneels in the passage with both hands out, and a real sword lying across them. The fingers look recently closed.", choices = [
+		{label = "Take it", hint = "Loot, pick from 2. One crew member loses 5 HP", out = {relic = 2, hp_one = -5, text = "The fingers were quicker than they looked."}},
+		{label = "Kneel back", hint = "Everyone loses 1 Curse and heals 2", out = {curse = -1, hp = 2, text = "Nobody can say how long. It felt like good manners."}},
+		{label = "{who} knows the old salute", who = {cls = "knight"}, hint = "{who} learns 1 skill and gains 3 max HP", out = {draft_one = 1, max_one = 3, text = "The stone hand turns over, and corrects their grip."}},
+		{label = "{who} takes the whole arm", who = {race = "orc"}, hint = "Rare loot, pick from 2", out = {relic = 2, rare = true, text = "\"It was offering,\" says {who}."}}]},
+	"books": {title = "The drowned library", text = "Shelves run down into the black water. The books nearest the surface are still trying to be read.", choices = [
+		{label = "Read whatever floats", hint = "Learn 1 skill. Everyone gains 2 Curse", out = {draft = 1, curse = 2, text = "Most of it was about eels. Most of it."}},
+		{label = "Burn some and get warm", hint = "Everyone heals 5", out = {hp = 5, text = "The poetry burns longest."}},
+		{label = "{who} asks the water to give them back", who = {cls = "mage"}, hint = "{who} learns 2 skills", out = {draft_one = 2, text = "The water goes out politely, like a tide, and waits."}},
+		{label = "{who} knows who wrote these", who = {race = "elf"}, hint = "Learn 1 skill. +25 gold", out = {draft = 1, gold = 25, text = "First editions. {who} is in one of the dedications."}}]},
+	"snare": {title = "String, at ankle height", text = "Somebody has put a great deal of thought into this passage. There is string. There are small bells on the string.", choices = [
+		{label = "Run", hint = "Everyone loses 4 HP", out = {hp = -4, text = "In fairness, it did work. You are through."}},
+		{label = "Go slowly", hint = "Water rises 2", out = {flood = 2, text = "It takes all night, and one sneeze is swallowed at great personal cost."}},
+		{label = "Send the coffin first", hint = "Coffin loses 2 HP. +15 gold", out = {coffin = -2, gold = 15, text = "\"What was that?\" asks the King. \"What was THAT?\" There is a purse at the far end."}},
+		{label = "{who} takes it apart", who = {cls = "ranger"}, hint = "+20 gold. {who} learns 1 skill", out = {gold = 20, draft_one = 1, text = "\"Lovely work,\" says {who}, coiling the string. \"Terrible person.\""}}]},
+	"door": {title = "A very small door", text = "It is knee high, freshly painted, and there is light under it. Somebody inside is humming.", choices = [
+		{label = "Knock", hint = "Half the time: everyone heals 7. Otherwise a fight", out = {odds = 0.5, win = {hp = 7, text = "Soup is passed out, in very small bowls, for quite some time."}, lose = {fight = "fight", text = "The humming stops. The door was small. What opens it is not."}}},
+		{label = "Post some gold under it", hint = "-20 gold. Everyone loses 3 Curse", need = 20, out = {gold = -20, curse = -3, text = "A small voice says the most beautiful blessing any of you has ever heard, then burps."}},
+		{label = "{who} squeezes in", who = {race = "ratfolk"}, hint = "Loot, pick from 3", out = {relic = 3, text = "They come out an hour later, fatter, with gifts, and will not discuss it."}},
+		{label = "{who} says it is their aunt's", who = {race = "goblin"}, hint = "+50 gold", out = {gold = 50, text = "It is not. But she lends it anyway."}}]},
+	"lastorders": {title = "The Last Orders", text = "A tavern for the dead, still open. The landlord lifts one of three bottles. \"Red puts you right. Green makes you somebody else. The other one is for company.\"", choices = [
+		{label = "The red one", hint = "Everyone heals 8. -10 gold", need = 10, out = {gold = -10, hp = 8, text = "It is mostly beetroot. It works."}},
+		{label = "The green one", hint = "One crew member swaps their quirk for another, and gains 3 max HP", out = {quirk_one = "new", max_one = 3, text = "{one} puts the cup down, and picks it up again with the other hand."}},
+		{label = "The other one", hint = "The whole crew gets on better by 1. Everyone gains 1 Curse", out = {bond_all = 1, curse = 1, text = "Songs are sung. Some of them have a verse for the King, who joins in."}},
+		{label = "{who} knows the landlord", who = {quirk = "brawler"}, hint = "+30 gold. Everyone heals 4", out = {gold = 30, hp = 4, text = "\"You broke my window in eighty-two,\" says the landlord fondly."}}]},
+	"barber": {title = "The barber-surgeon", text = "A red and white pole, a clean chair, and a man with a great many knives and no customers. \"Nothing I have not seen,\" he says. \"Nothing I would not cut.\"", choices = [
+		{label = "A trim and a shave", hint = "-10 gold. Everyone loses 2 Curse", need = 10, out = {gold = -10, curse = -2, text = "You all smell faintly of vinegar and feel wonderful."}},
+		{label = "Have {who}'s Hex cut out", who = {any = "hexed"}, need = 35, hint = "-35 gold. {who} loses a Hex and 4 HP", out = {gold = -35, unhex = 1, hp_one = -4, text = "He puts it in a jar. It waves."}},
+		{label = "Have {who}'s old wound seen to", who = {any = "scarred"}, need = 20, hint = "-20 gold. {who} loses their scar and gains 2 max HP", out = {gold = -20, unscar = 1, max_one = 2, text = "He cuts it out, sews it up, and charges extra for the thread."}},
+		{label = "Ask for work", hint = "+20 gold. One crew member loses 4 HP", out = {gold = 20, hp_one = -4, text = "He needed somebody to practise on."}}]},
+	"chat": {title = "A word through the lid", text = "Three knocks. \"I have been thinking,\" says the King. \"I know a great deal, and I am so very bored. Send one of them over. Any of them.\"", choices = [
+		{label = "Send someone", hint = "One crew member learns 2 skills and gains 5 Curse", out = {draft_one = 2, curse_one = 5, text = "{one} comes back knowing things, and laughing at a joke they will not repeat."}},
+		{label = "Sing until he stops", hint = "Everyone loses 1 Curse", out = {curse = -1, text = "He asks for quiet by the ninth verse."}},
+		{label = "{who} was always fond of him", who = {quirk = "loyal"}, hint = "{who} learns 1 skill. Coffin repaired 4", out = {draft_one = 1, coffin = 4, text = "They talk about the good years. There were two. Afterwards {who} oils the hinges."}},
+		{label = "{who} compares notes with him", who = {race = "revenant"}, hint = "{who} gains 4 max HP and learns 1 skill", out = {max_one = 4, draft_one = 1, text = "\"Which side did YOU get up on?\" asks the King. They talk until the candles go."}}]},
+	"dog": {title = "Something is following you", text = "It has been there since the last bend. It has four legs, no skin, and most of a tail, and the tail is going.", choices = [
+		{label = "Good dog", hint = "Loot. Everyone gains 2 Curse", out = {relic = 1, only = "hound", curse = 2, text = "It leans its skull on the coffin and sighs. The King asks what that is. Nobody tells him."}},
+		{label = "Throw something for it", hint = "+25 gold", out = {gold = 25, text = "It brings back something else. Then something else. Then a purse."}},
+		{label = "Follow it instead", hint = "Water falls by 3", out = {flood = -3, text = "It knows a dry way round, and is very pleased with itself."}}]},
 	"vault": {title = "A side chapel, badly locked", text = "Gold leaf shows through the crack in the door. So does breathing. You could lift what is near the threshold, or you could go in properly.", choices = [
 		{label = "Grab what you can reach", hint = "+22 gold. Water rises 1", out = {gold = 22, flood = 1, text = "Quick hands, light feet, heavier pockets."}},
 		{label = "Break in and fight for it", hint = "Elite fight, with crates on the field and better loot", out = {fight = "vault", text = "The breathing stops. Then it speeds up."}},

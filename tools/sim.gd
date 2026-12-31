@@ -1,6 +1,6 @@
 extends SceneTree
 ## Plays whole runs with a simple greedy bot, to catch rule errors and to read balance.
-##   godot --headless --path . -s tools/sim.gd -- 40
+##   godot --headless --path . -s tools/sim.gd -- 40 [first seed] [the bishop's terms, -1 to 5]
 
 func score(B: Dictionary) -> float:
 	if B.over == "win":
@@ -99,6 +99,8 @@ func _init() -> void:
 	var args := OS.get_cmdline_user_args()
 	var runs := int(args[0]) if args.size() else 10
 	var base := int(args[1]) if args.size() > 1 else 1
+	var terms := int(args[2]) if args.size() > 2 else 0
+	var ties := {}
 	var wins := 0
 	var ended := {}
 	var log := {}
@@ -106,14 +108,15 @@ func _init() -> void:
 	var picks := {}
 	var haz := {}
 	for n in runs:
-		var o := {seed = base * 7919 + n * 104729}
+		var open := Legacy.GOODS.keys() if n % 2 else []
+		var o := {seed = base * 7919 + n * 104729, open = open}
 		var cands := Run.candidates(o)
 		var crew := []
 		for i in 4:
 			var c: Dictionary = cands[i * 2 + E.rint(o, 0, 1)]
 			Run.set_basics(c, E.shuffle(o, Skills.BASICS[c.cls]).slice(0, 2) if n % 2 else c.skills.slice(0, 2))
 			crew.append(c)
-		var R := Run.start(o.seed, crew)
+		var R := Run.start(o.seed, crew, open, terms)
 		var steps := 0
 		while R.over == "" and steps < 400:
 			steps += 1
@@ -155,7 +158,13 @@ func _init() -> void:
 				if R.battle != null: haz[R.battle.hazard.kind] = haz.get(R.battle.hazard.kind, 0) + 1
 				continue
 			match q.type:
-				"region", "spoils", "taken":
+				"scar":
+					Run.take_scar(R, E.pick(R, q.picks))
+				"bond":
+					var perk: String = E.pick(R, q.picks)
+					ties[perk] = ties.get(perk, 0) + 1
+					Folk.settle(R, perk)
+				"region", "spoils", "taken", "peace":
 					Run.done(R)
 				"relic":
 					Run.take_relic(R, q.picks[0])
@@ -190,9 +199,7 @@ func _init() -> void:
 					if q.has("result"):
 						Run.done(R)
 					else:
-						var ch: Array = Data.EVENTS[q.id].choices
-						var ok := range(ch.size()).filter(func(i): return R.gold >= ch[i].get("need", 0))
-						Run.choose_event(R, E.pick(R, ok))
+						Run.choose_event(R, E.pick(R, Run.choices(R, q)))
 				"camp":
 					Run.camp(R, "mend" if not q.done.has("mend") and R.coffin.hp < R.coffin.max - 4 else ("rest" if not q.done.has("rest") else "train"))
 				"shop":
@@ -203,7 +210,7 @@ func _init() -> void:
 		if R.over == "win":
 			wins += 1
 		print("run %d: %s region %d, fights %d, kills %d, best hit %d, levels %s, hexes %s, relics %d, coffin %d" % [n, R.over, R.region, R.fights, R.kills, R.best, R.crew.map(func(c): return c.level), R.crew.map(func(c): return c.hexes.size()), R.relics.size(), R.coffin.hp])
-	print("joined %d, hazards %s" % [joined, haz])
+	print("joined %d, hazards %s, bonds %s" % [joined, haz, ties])
 	print("WINS %d / %d" % [wins, runs])
 	var keys := log.keys()
 	keys.sort()

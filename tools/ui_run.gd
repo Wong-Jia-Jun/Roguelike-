@@ -7,13 +7,14 @@ func _init() -> void:
 
 func _go() -> void:
 	BattleView.pace = 5.0
+	Legacy.elsewhere("user://test_legacy.save")
 	var a := OS.get_cmdline_user_args()
-	var o := {seed = (int(a[0]) if a.size() else 1) * 7717}
+	var o := {seed = (int(a[0]) if a.size() else 1) * 7717, open = Legacy.GOODS.keys()}
 	var main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame
 	var cands := Run.candidates(o)
-	main.R = Run.start(o.seed, [cands[0], cands[2], cands[4], cands[6]])
+	main.R = Run.start(o.seed, [cands[0], cands[2], cands[4], cands[6]], o.open)
 	main.refresh()
 	var seen := {}
 	var steps := 0
@@ -73,7 +74,9 @@ func _go() -> void:
 			"hex": Run.take_hex(R, q.picks[0])
 			"event":
 				if q.has("result"): Run.done(R)
-				else: Run.choose_event(R, E.pick(R, range(3).filter(func(i): return R.gold >= Data.EVENTS[q.id].choices[i].get("need", 0))))
+				else: Run.choose_event(R, E.pick(R, Run.choices(R, q)))
+			"scar": Run.take_scar(R, E.pick(R, q.picks))
+			"bond": Folk.settle(R, E.pick(R, q.picks + [""]) if q.feud else E.pick(R, q.picks))
 			"camp": Run.camp(R, "pray" if not q.done.has("pray") else "rest")
 			"shop":
 				for i in q.goods.size(): Run.buy(R, i)

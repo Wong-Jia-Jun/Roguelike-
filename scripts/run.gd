@@ -8,36 +8,60 @@ const LAYERS := 6
 const MAX_ACTIVE := 5
 
 # ---------- crew
+## Races or loot that can turn up in this run: `o.open` holds what the parish has unlocked.
+static func known(o: Dictionary, from: Dictionary) -> Array:
+	return from.keys().filter(func(k): return not from[k].has("lock") or o.get("open", []).has(from[k].lock))
+
 static func recruit(o: Dictionary, cls: String, race := "") -> Dictionary:
 	if race == "":
-		race = E.pick(o, Data.RACES.keys())
+		race = E.pick(o, known(o, Data.RACES))
 	var hp: int = Data.CLASSES[cls].hp + Data.RACES[race].get("hp", 0)
 	var skills := Skills.starters(cls)
 	skills.append(E.pick(o, Skills.pool(cls).filter(func(k): return not Skills.DATA[k].get("rare", false) and not Skills.BASICS[cls].has(k))))
 	if skills.has("stout"):
 		hp += 6
-	return {name = E.pick(o, Data.NAMES[race]), cls = cls, race = race, hp = hp, max = hp, curse = 0, skills = skills, up = {}, hexes = [], level = 1, gone = false}
+	var c := {name = E.pick(o, Data.NAMES[race]), cls = cls, race = race, hp = hp, max = hp, curse = 0, skills = skills, up = {}, hexes = [], level = 1, gone = false, quirks = []}
+	Folk.give(c, Folk.roll(o))
+	return c
 
 ## Swaps a new recruit's two basics for the ones the player chose. What they already knew stays last.
 static func set_basics(c: Dictionary, two: Array) -> void:
-	c.skills = two + [c.skills[-1]]
+	c.skills = two + c.skills.filter(func(k): return not Skills.BASICS[c.cls].has(k))
 
 static func candidates(o: Dictionary) -> Array:
 	var out := []
 	var used := []
+	var odd := []
 	for cls in Data.CLASSES:
-		var races := E.shuffle(o, Data.RACES.keys())
+		var races := E.shuffle(o, known(o, Data.RACES))
 		for i in 2:
 			var c := recruit(o, cls, races[i])
 			while used.has(c.name):
 				c.name = E.pick(o, Data.NAMES[c.race])
 			used.append(c.name)
+			# eight strangers, eight quirks
+			var q: String = c.quirks[0]
+			Folk.take(c, q)
+			Folk.give(c, q if not odd.has(q) else Folk.roll(o, odd))
+			odd.append(c.quirks[0])
 			out.append(c)
+	if o.get("open", []).has("letters"):
+		var c: Dictionary = E.pick(o, out)
+		_grow(c, c.skills[-1], E.rint(o, 1, 2))
+		_gain(c, E.pick(o, Skills.pool(c.cls).filter(func(k): return not c.skills.has(k) and not Skills.is_active(k) and not Skills.DATA[k].get("rare", false))))
+		c.veteran = true
 	return out
 
-static func start(run_seed: int, crew: Array) -> Dictionary:
+static func start(run_seed: int, crew: Array, open := [], terms := 0) -> Dictionary:
 	var R := {seed = run_seed, crew = crew, relics = [], gold = 20, coffin = {hp = 16, max = 16}, region = 0, map = [], at = [-1, 0], flood = 0,
-		queue = [], battle = null, node = "", trophies = 0, over = "", fights = 0, kills = 0, best = 0, seen = [], bark = "", bosses = []}
+		queue = [], battle = null, node = "", trophies = 0, over = "", fights = 0, kills = 0, best = 0, seen = [], bark = "", bosses = [], open = open.duplicate(), terms = terms, bonds = []}
+	R.gold += 15 if open.has("purse") else 0
+	R.coffin.max += (2 if open.has("oak") else 0) - (4 if terms >= 2 else 0)
+	R.coffin.hp = R.coffin.max
+	if terms >= 4:
+		for c in crew:
+			c.curse += 4
+	Folk.first_impressions(R)
 	for two in Data.BOSSES:
 		R.bosses.append(E.pick(R, two))
 	enter_region(R)
@@ -114,13 +138,14 @@ static func travel(R: Dictionary, i: int) -> void:
 		"vault":
 			R.queue.append({type = "event", id = "vault"})
 		"event":
-			var ids := Data.EVENTS.keys().filter(func(k): return k != "vault" and not R.seen.has(k))
+			var could := Data.EVENTS.keys().filter(func(k): return k != "vault" and (active_crew(R).size() > 1 or not Data.EVENTS[k].has("pair")))
+			var ids := could.filter(func(k): return not R.seen.has(k))
 			if ids.is_empty():
 				R.seen = []
-				ids = Data.EVENTS.keys().filter(func(k): return k != "vault")
+				ids = could
 			var id: String = E.pick(R, ids)
 			R.seen.append(id)
-			R.queue.append({type = "event", id = id})
+			R.queue.append(encounter(R, id))
 		"camp":
 			R.queue.append({type = "camp", left = 2, done = []})
 		"shop":
@@ -148,6 +173,8 @@ static func begin_fight(R: Dictionary, kind: String, goal := "") -> void:
 				foes.append({kind = E.pick(R, pool.filter(func(k): return k != "widow" and k != "robber")), elite = true, gift = E.pick(R, Foes.TRAITS.keys())})
 			n -= 1
 		n -= {haul = 2, hold = 2, ritual = 1}.get(goal, 0)
+		if R.get("terms", 0) >= 3:
+			n += 1
 		for i in n:
 			foes.append({kind = E.pick(R, pool)})
 		# no more than one widow, or the field drowns in ghouls
@@ -183,14 +210,14 @@ static func begin_fight(R: Dictionary, kind: String, goal := "") -> void:
 	if goal == "rescue":
 		who = _prisoner(R)
 	R.seed = (R.seed * 31 + 7) & 0x7fffffff
-	R.battle = E.create({goal = goal, hazard = hazard, who = who, seed = R.seed, region = r, boss = kind == "boss", foes = foes, waves = waves, crates = crates, relics = R.relics, coffin = R.coffin, crew = R.crew,
+	R.battle = E.create({goal = goal, hazard = hazard, who = who, seed = R.seed, region = r, boss = kind == "boss", foes = foes, waves = waves, crates = crates, relics = R.relics, coffin = R.coffin, crew = R.crew, bonds = R.get("bonds", []), terms = R.get("terms", 0),
 		flood = R.flood, trophies = R.trophies, boss_hp = (R.coffin.max - R.coffin.hp) * 2 if kind == "boss" and boss_of(R) == "king" else 0})
 
 ## Someone about as far along as the crew.
 static func _prisoner(R: Dictionary) -> Dictionary:
 	var crew := active_crew(R)
 	var c := recruit(R, E.pick(R, Data.CLASSES.keys()))
-	while crew.any(func(q): return q.name == c.name):
+	while R.crew.any(func(q): return q.name == c.name):
 		c.name = E.pick(R, Data.NAMES[c.race])
 	var total := 0
 	for q in crew:
@@ -214,6 +241,7 @@ static func finish_fight(R: Dictionary) -> void:
 	R.kills += B.kills
 	R.best = maxi(R.best, B.best)
 	R.coffin.hp = maxi(0, E.coffin(B).hp)
+	var hurt_badly := []
 	for u in B.units:
 		if u.side == "crew" and u.ci >= 0:
 			var c: Dictionary = R.crew[u.ci]
@@ -221,6 +249,7 @@ static func finish_fight(R: Dictionary) -> void:
 			c.curse = u.curse
 			if u.down or u.hp <= 0:
 				c.hp = maxi(1, c.max / 3)
+				hurt_badly.append(u.ci)
 	if B.over == "lose":
 		R.over = "lose"
 		return
@@ -249,10 +278,18 @@ static func finish_fight(R: Dictionary) -> void:
 	for c in active_crew(R):
 		if c.race == "goblin":
 			gold += 7
+		if Folk.has(c, "magpie"):
+			gold = maxi(0, gold - 4)
+		if Folk.has(c, "devout"):
+			c.curse = maxi(0, c.curse - 1)
 	gold = add_gold(R, gold)
 	var hurt := active_crew(R)
 	hurt.sort_custom(func(a, b): return a.level < b.level)
-	R.queue.append({type = "spoils", gold = gold, crates = B.haul.size(), kills = B.kills, best = B.best, boss = B.boss, goal = goal if met else ""})
+	var spoils := {type = "spoils", gold = gold, crates = B.haul.size(), kills = B.kills, best = B.best, boss = B.boss, goal = goal if met else ""}
+	R.queue.append(spoils)
+	for i in hurt_badly:
+		if not Folk.scarred(R.crew[i]):
+			R.queue.append({type = "scar", ci = i})
 	if goal == "rescue":
 		var guest: Array = B.units.filter(func(u): return u.side == "crew" and u.ci == -1)
 		if E.cage(B) != null or (not guest.is_empty() and E.alive(guest[0])):
@@ -270,6 +307,7 @@ static func finish_fight(R: Dictionary) -> void:
 	var learners := 2 if R.node == "fight" else (3 if R.node != "boss" else 4)
 	for c in hurt.slice(0, learners):
 		R.queue.append({type = "draft", ci = R.crew.find(c)})
+	spoils.close = Folk.after(R, B)
 	check_curses(R)
 	if B.boss:
 		R.region += 1
@@ -326,6 +364,18 @@ static func _prepare(R: Dictionary, q: Dictionary) -> bool:
 					R.over = "lose"
 				return true
 			q.picks = E.shuffle(R, Data.HEXES.keys().filter(func(h): return not c.hexes.has(h))).slice(0, 2)
+		"scar":
+			if R.crew[q.ci].gone or Folk.scarred(R.crew[q.ci]):
+				return false
+			var one := Folk.roll(R, [], true)
+			q.picks = [one, Folk.roll(R, [one], true)]
+		"bond", "peace":
+			for who in [q.a, q.b]:
+				if not R.crew.any(func(c): return c.name == who and not c.gone):
+					return false
+			q.feud = Folk.between(R, q.a, q.b).n < 0
+			if q.type == "bond":
+				q.picks = Folk.offers(R, q.feud)
 	return true
 
 static func done(R: Dictionary) -> void:
@@ -335,9 +385,10 @@ static func roll_relics(R: Dictionary, n: int, rare := false) -> Array:
 	var out := []
 	for i in n:
 		var want_rare := rare or E.rnd(R) < 0.22
-		var ids := Data.RELICS.keys().filter(func(k): return not R.relics.has(k) and not out.has(k) and Data.RELICS[k].get("rare", false) == want_rare)
+		var left := known(R, Data.RELICS).filter(func(k): return not R.relics.has(k) and not out.has(k) and not Data.RELICS[k].has("found"))
+		var ids := left.filter(func(k): return Data.RELICS[k].get("rare", false) == want_rare)
 		if ids.is_empty():
-			ids = Data.RELICS.keys().filter(func(k): return not R.relics.has(k) and not out.has(k))
+			ids = left
 		if not ids.is_empty():
 			out.append(E.pick(R, ids))
 	return out
@@ -441,37 +492,106 @@ static func move_of(c: Dictionary) -> int:
 	var m: int = Data.CLASSES[c.cls].move
 	for h in c.hexes:
 		m += Data.HEXES[h].get("move", 0)
-	return maxi(1, m)
+	return maxi(1, m + Folk.stat(c, "move"))
 
 static func speed_of(c: Dictionary) -> int:
-	return Data.CLASSES[c.cls].speed + Data.RACES[c.race].get("speed", 0)
+	return maxi(1, Data.CLASSES[c.cls].speed + Data.RACES[c.race].get("speed", 0) + Folk.stat(c, "speed"))
+
+static func take_scar(R: Dictionary, id: String) -> void:
+	Folk.give(R.crew[R.queue[0].ci], id)
+	done(R)
 
 # ---------- encounters
+static func encounter(R: Dictionary, id: String) -> Dictionary:
+	var q := {type = "event", id = id}
+	var two := E.shuffle(R, active_crew(R)).slice(0, 2)
+	if Data.EVENTS[id].has("pair") and two.size() == 2:
+		q.a = two[0].name
+		q.b = two[1].name
+	return q
+
+## The crew member who can make this choice, {} if it needs nobody in particular, or null if nobody here can.
+static func able(R: Dictionary, ch: Dictionary):
+	if not ch.has("who"):
+		return {}
+	for c in active_crew(R):
+		var w: Dictionary = ch.who
+		var ok := false
+		if w.has("cls"): ok = c.cls == w.cls
+		elif w.has("race"): ok = c.race == w.race
+		elif w.has("quirk"): ok = Folk.has(c, w.quirk)
+		elif w.any == "hexed": ok = not c.hexes.is_empty()
+		elif w.any == "scarred": ok = Folk.scarred(c)
+		elif w.any == "friends": ok = Folk.of(R, c).any(func(b): return b.bond.perk != "" and b.bond.n > 0)
+		if ok:
+			return c
+	return null
+
+## Choices on offer right now, as indices. Ones that cost more gold than there is are listed by `shown`, not here.
+static func choices(R: Dictionary, q: Dictionary, shown := false) -> Array:
+	var all: Array = Data.EVENTS[q.id].choices
+	return range(all.size()).filter(func(i): return able(R, all[i]) != null and (shown or R.gold >= all[i].get("need", 0)))
+
+## Fills in who an encounter is about.
+static func tell(R: Dictionary, q: Dictionary, text: String, ch := {}) -> String:
+	var who = able(R, ch)
+	return text.format({a = q.get("a", ""), b = q.get("b", ""), who = who.name if who else "", one = q.get("one", "")})
+
 static func choose_event(R: Dictionary, i: int) -> void:
 	var q: Dictionary = R.queue[0]
-	var o: Dictionary = Data.EVENTS[q.id].choices[i].out
+	var ch: Dictionary = Data.EVENTS[q.id].choices[i]
+	var o: Dictionary = ch.out
 	if o.has("odds"):
 		o = o.win if E.rnd(R) < o.odds else o.lose
-	q.result = o.text
-	apply(R, o)
+	var who = able(R, ch)
+	var one: Dictionary = who if who else E.pick(R, active_crew(R))
+	for c in active_crew(R):
+		if o.has("on") and c.name == q.get(o.on, ""):
+			one = c
+	q.one = one.name
+	q.result = tell(R, q, o.text, ch)
+	apply(R, o, one, q)
 
-static func apply(R: Dictionary, o: Dictionary) -> void:
+static func apply(R: Dictionary, o: Dictionary, one: Dictionary, q := {}) -> void:
 	add_gold(R, o.get("gold", 0))
 	R.flood = maxi(0, R.flood + o.get("flood", 0))
 	var crew := active_crew(R)
 	for c in crew:
 		c.hp = clampi(c.hp + o.get("hp", 0), 1, c.max)
 		c.curse = maxi(0, c.curse + o.get("curse", 0))
-	var one: Dictionary = E.pick(R, crew)
-	one.hp = clampi(one.hp + o.get("hp_one", 0), 1, one.max)
-	one.curse += o.get("curse_one", 0)
+	one.max += o.get("max_one", 0)
+	one.hp = clampi(one.hp + o.get("hp_one", 0) + o.get("max_one", 0), 1, one.max)
+	one.curse = maxi(0, one.curse + o.get("curse_one", 0))
+	if o.has("quirk_one"):
+		var had: Array = one.get("quirks", []).filter(func(k): return not Folk.QUIRKS[k].get("scar", false))
+		var fresh: String = Folk.roll(R, had) if o.quirk_one == "new" else o.quirk_one
+		if not had.is_empty():
+			Folk.take(one, had[0])
+		Folk.give(one, fresh)
+		q.quirk = fresh
+	if o.has("unscar"):
+		for k in one.get("quirks", []).duplicate():
+			if Folk.QUIRKS[k].get("scar", false):
+				Folk.take(one, k)
+	if o.has("unhex") and not one.hexes.is_empty():
+		one.max -= Data.HEXES[one.hexes.pop_back()].get("hp", 0)
+	if o.has("bond"):
+		var two := crew.filter(func(c): return c.name == q.a or c.name == q.b)
+		if two.size() == 2:
+			Folk.shift(R, two[0], two[1], o.bond)
+	if o.has("bond_all"):
+		for i in crew.size():
+			for j in i:
+				Folk.shift(R, crew[i], crew[j], o.bond_all)
+	for i in o.get("draft_one", 0):
+		R.queue.append({type = "draft", ci = R.crew.find(one)})
 	R.coffin.max += o.get("coffin_max", 0)
 	R.coffin.hp = clampi(R.coffin.hp + o.get("coffin", 0) + o.get("coffin_max", 0), 1, R.coffin.max)
 	if o.has("relic"):
-		var q := {type = "relic", n = o.relic, rare = o.get("rare", false)}
+		var w := {type = "relic", n = o.relic, rare = o.get("rare", false)}
 		if o.has("only"):
-			q.only = o.only
-		R.queue.append(q)
+			w.only = o.only
+		R.queue.append(w)
 	for i in o.get("draft", 0):
 		R.queue.append({type = "draft", ci = R.crew.find(E.pick(R, crew))})
 	if o.has("hex"):
@@ -489,6 +609,8 @@ static func hire(R: Dictionary) -> bool:
 			var have := active_crew(R).map(func(c): return c.cls)
 			var left := Data.CLASSES.keys().filter(func(k): return not have.has(k))
 			var c := recruit(R, E.pick(R, left if not left.is_empty() else Data.CLASSES.keys()))
+			while R.crew.any(func(q): return q.name == c.name):
+				c.name = E.pick(R, Data.NAMES[c.race])
 			for n in R.region + 1:
 				_gain(c, E.pick(R, Skills.pool(c.cls).filter(func(k): return not c.skills.has(k) and not Skills.is_active(k))))
 			R.crew[i] = c
@@ -500,6 +622,7 @@ const CAMP := {
 	"pray": ["Say the old prayers", "Everyone loses 4 Curse"],
 	"mend": ["Mend the coffin", "Coffin repaired 7"],
 	"train": ["Spar by candlelight", "The least experienced crew member learns or evolves a skill"],
+	"talk": ["Swap stories", "The two who get on worst get on better by 3"],
 	"bail": ["Dig a drain", "Water falls by 4"],
 }
 
@@ -517,6 +640,14 @@ static func camp(R: Dictionary, what: String) -> void:
 				c.curse = maxi(0, c.curse - 4)
 		"mend":
 			R.coffin.hp = mini(R.coffin.max, R.coffin.hp + 7)
+		"talk":
+			var low := []
+			for i in crew.size():
+				for j in i:
+					if low.is_empty() or Folk.between(R, crew[i].name, crew[j].name).n < Folk.between(R, low[0].name, low[1].name).n:
+						low = [crew[i], crew[j]]
+			if not low.is_empty():
+				Folk.shift(R, low[0], low[1], 3)
 		"bail":
 			R.flood = maxi(0, R.flood - 4)
 		"train":

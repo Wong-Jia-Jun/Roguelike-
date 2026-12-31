@@ -42,6 +42,7 @@ func _go() -> void:
 	# nothing here looks at the picture; needs --fixed-fps 60
 	RenderingServer.render_loop_enabled = false
 	BattleView.pace = 3.0
+	Legacy.elsewhere("user://test_legacy_%d.save" % OS.get_process_id())
 	var a := OS.get_cmdline_user_args()
 	var from := int(a[0]) if a.size() > 1 else 0
 	var to_n := int(a[1]) if a.size() > 1 else 12
@@ -70,12 +71,58 @@ func _go() -> void:
 		main.R.queue = [{type = "draft", ci = 0}]
 		main.refresh()
 		await process_frame
+		# the rest of the crew's business: a friendship, a scar, an encounter
+		main.R.queue = [{type = "bond", a = main.R.crew[0].name, b = main.R.crew[1].name}, {type = "scar", ci = 0}, Run.encounter(main.R, "watch")]
+		Folk.between(main.R, main.R.crew[0].name, main.R.crew[1].name).n = 4
+		main.refresh()
+		await process_frame
+		for p in [Vector2(480, 330), Vector2(600, 350), Vector2(640, 280), Vector2(640, 280)]:
+			await mouse(p)
+			await process_frame
+		tried += 1
+		if Folk.between(main.R, main.R.crew[0].name, main.R.crew[1].name).perk != "" and Folk.scarred(main.R.crew[0]) and main.R.queue[0].has("result"): worked += 1
+		else: print("friend, scar or encounter went wrong: ", main.R.queue)
+		# the end of a descent: one retires, the parish sells, and the next crew has a pupil
+		main.R.over = "win"
+		main.R.fights = 12
+		main.R.trophies = 3
+		main.refresh()
+		await process_frame
+		for p in [Vector2(640, 535), Vector2(170, 175), Vector2(170, 300), Vector2(960, 676)]:
+			await mouse(p)
+			await process_frame
+		tried += 1
+		if Legacy.data().hall.size() == 1 and Legacy.data().favours == 34: worked += 1
+		else: print("retiring went wrong: ", Legacy.data())
+		main.parish()
+		await process_frame
+		await mouse(Vector2(200, 210))
+		await process_frame
+		tried += 1
+		if Legacy.data().open == ["toad"] and Legacy.data().favours == 22: worked += 1
+		else: print("buying went wrong: ", Legacy.data())
+		main.hiring(true)
+		await process_frame
+		await mouse(Vector2(980, 677)) # harsher terms
+		await process_frame
+		for p in [Vector2(170, 240), Vector2(480, 240), Vector2(800, 240), Vector2(1110, 240), Vector2(1140, 675)]: await mouse(p)
+		await process_frame
+		await mouse(Vector2(170, 206))
+		await process_frame
+		await mouse(Vector2(1140, 678))
+		await process_frame
+		tried += 1
+		if main.R.get("terms", 0) == 1 and Legacy.data().hall.is_empty() and main.R.crew[0].skills.size() >= 3 and main.R.crew[0].cls == "knight": worked += 1
+		else: print("teaching went wrong: ", main.R.get("terms"), Legacy.data())
+		main.R.queue = [{type = "draft", ci = 0}]
+		main.refresh()
+		await process_frame
 		await mouse(Vector2(490, 564))
 		await process_frame
 		await mouse(Vector2(1060, 380))
 		await process_frame
 		tried += 1
-		if main.R.crew[0].up.values() == [2]: worked += 1
+		if main.R.crew[0].up.values().has(2): worked += 1
 		else: print("did not evolve: ", main.R.crew[0].up)
 	for s in range(from, to_n):
 		var o := {seed = 100 + s * 77}
