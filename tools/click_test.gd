@@ -31,6 +31,7 @@ func press(key: Key) -> void:
 
 func card_for(id: String) -> Vector2:
 	var u = v.unit(v.sel)
+	if id in ["carry", "unlock"]: return Vector2(980, 562 if id == "carry" else 510)
 	var i: int = u.skills.filter(func(k): return Skills.is_active(k)).find(id)
 	return Vector2(110 + i * 206, 650)
 
@@ -49,6 +50,33 @@ func _go() -> void:
 	await process_frame
 	var tried := 0
 	var worked := 0
+	if from == 0:
+		# hire, choose basics, set off, all by clicking
+		main.hiring(true)
+		await process_frame
+		for p in [Vector2(170, 240), Vector2(480, 240), Vector2(800, 240), Vector2(1110, 240), Vector2(1140, 675)]: await mouse(p)
+		await process_frame
+		await mouse(Vector2(170, 200 + 87 * 2 + 40))
+		await process_frame
+		tried += 1
+		var got: Array = main.hires[main.picked[0]].skills
+		if main.picked.size() == 4 and got.has("brace") and got.size() == 3: worked += 1
+		else: print("choosing basics went wrong: ", got)
+		await mouse(Vector2(1140, 678))
+		await process_frame
+		tried += 1
+		if not main.R.is_empty() and main.R.crew[0].skills == got: worked += 1
+		else: print("did not set off")
+		main.R.queue = [{type = "draft", ci = 0}]
+		main.refresh()
+		await process_frame
+		await mouse(Vector2(490, 564))
+		await process_frame
+		await mouse(Vector2(1060, 380))
+		await process_frame
+		tried += 1
+		if main.R.crew[0].up.values() == [2]: worked += 1
+		else: print("did not evolve: ", main.R.crew[0].up)
 	for s in range(from, to_n):
 		var o := {seed = 100 + s * 77}
 		var c := Run.candidates(o)
@@ -59,12 +87,23 @@ func _go() -> void:
 		if s % 3 == 2:
 			main.R.region = s / 3 % 3
 			Run.begin_fight(main.R, "boss")
+		elif s % 3 == 1:
+			main.R.region = s / 3 % 3
+			main.R.at = [1, 0]
+			Run.begin_fight(main.R, "fight", Rooms.GOALS.keys()[s / 3 % 4])
 		else:
 			Run.travel(main.R, 0)
 		main.refresh()
 		await process_frame
 		v = main.root.get_child(0).get_child(0)
 		while v.busy(): await process_frame
+		if v.met != null:
+			# the note about this kind of fight closes from its button
+			tried += 1
+			await mouse(v.met.get_child(0).get_child(0).get_child(-1).get_global_rect().get_center())
+			await process_frame
+			if v.met == null: worked += 1
+			else: print("note did not close")
 		# play from every side of the field, and half the time with everyone faded
 		for i in s % 4:
 			await press(KEY_R)
@@ -95,8 +134,8 @@ func _go() -> void:
 				print("could not select ", u.cls)
 				tried += 1
 				continue
-			for id in u.skills:
-				if v.B.over != "" or not E.alive(u) or not Skills.is_active(id) or not E.can_use(v.B, u, id): continue
+			for id in Skills.kit(v.B, u):
+				if v.B.over != "" or not E.alive(u) or not E.can_use(v.B, u, id): continue
 				var t := E.targets(v.B, u, id)
 				if t.is_empty(): continue
 				await mouse(card_for(id))

@@ -132,11 +132,54 @@ func hiring(fresh := false) -> void:
 			g.add_child(d.node)
 	_put(s, UI.button("Back", title, 18), 22, 654, 110, 46)
 	_put(s, UI.button("See who else is about", func(): hiring(true), 18), 144, 654, 210, 46)
-	var go := UI.button("Set off" if picked.size() == 4 else "Pick %d more" % (4 - picked.size()), func():
-		R = Run.start(randi() & 0x7fffffff, picked.map(func(i): return hires[i]))
-		refresh(), 24)
+	var go := UI.button("Choose skills" if picked.size() == 4 else "Pick %d more" % (4 - picked.size()), func():
+		packing(), 24)
 	go.disabled = picked.size() != 4
 	_put(s, go, 1028, 646, 230, 58)
+
+## Each hire brings two of their class's five basics.
+func packing() -> void:
+	var s := _clear("bg_0", 0.6)
+	_headline(s, "What do they bring?", "Two basics each, on top of what they already know. The rest can still be learned on the way down.", 6)
+	var ready := true
+	for n in picked.size():
+		var c: Dictionary = hires[picked[n]]
+		var x := 20 + n * 313
+		var two: Array = c.skills.slice(0, -1)
+		ready = ready and two.size() == 2
+		_put(s, UI.figure(c.cls, c.race, 74, 84), x, 104)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 0)
+		_put(s, v, x + 80, 110)
+		v.add_child(UI.line(c.name, 24, UI.class_color(c.cls).lightened(0.25), "title"))
+		v.add_child(UI.line("%s %s" % [Data.RACES[c.race].name, Data.CLASSES[c.cls].name], 15, UI.DIM))
+		var has := UI.line("Knows %s" % Skills.DATA[c.skills[-1]].name, 16, UI.GOLD, "bold")
+		has.mouse_filter = Control.MOUSE_FILTER_STOP
+		has.tooltip_text = UI.tip(UI.skill_tip(c.skills[-1]))
+		v.add_child(has)
+		for i in 5:
+			var id: String = Skills.BASICS[c.cls][i]
+			var on := two.has(id)
+			var d := UI.card(func():
+				if on: two.erase(id)
+				else:
+					if two.size() == 2: two.pop_front()
+					two.append(id)
+				Run.set_basics(c, two)
+				Sfx.play("tap")
+				packing(), Vector2(303, 86), UI.GOLD if on else UI.INK, 7)
+			d.box.add_theme_constant_override("separation", 1)
+			d.box.add_child(UI.line("%s   %d Vigor" % [Skills.DATA[id].name, Skills.DATA[id].cost], 17, UI.GOLD if on else UI.BONE, "bold"))
+			d.box.add_child(UI.rich(Skills.DATA[id].text, 14, UI.BONE if on else UI.DIM))
+			d.node.modulate = Color.WHITE if on else Color(0.8, 0.78, 0.8)
+			d.node.tooltip_text = UI.tip(UI.skill_tip(id))
+			_put(s, d.node, x, 200 + i * 87)
+	_put(s, UI.button("Back", hiring, 18), 22, 660, 110, 46)
+	var go := UI.button("Set off" if ready else "Two basics each", func():
+		R = Run.start(randi() & 0x7fffffff, picked.map(func(i): return hires[i]))
+		refresh(), 24)
+	go.disabled = not ready
+	_put(s, go, 1028, 652, 230, 54)
 
 # ---------- shared frame for everything between fights
 func _frame(s: Control) -> void:
@@ -202,7 +245,7 @@ func sheet(ci: int) -> void:
 	f.add_theme_constant_override("v_separation", 8)
 	_put(veil, f, 330, 40, 930, 0)
 	for id in c.skills:
-		f.add_child(_skill_card(id, null, Vector2(300, 118), 17).node)
+		f.add_child(_skill_card(id, null, Vector2(300, 118), 16, c).node)
 	for id in c.hexes:
 		var d := UI.card(null, Vector2(300, 118), UI.PURPLE, 10)
 		d.box.add_child(UI.label(Data.HEXES[id].name, 21, UI.PURPLE, "title"))
@@ -211,8 +254,9 @@ func sheet(ci: int) -> void:
 		f.add_child(d.node)
 	_put(veil, UI.button("Back", veil.queue_free, 22), 90, 620, 150, 56)
 
-func _skill_card(id: String, cb, size: Vector2, text := 19) -> Dictionary:
-	var s: Dictionary = Skills.DATA[id]
+## `who` shows it the way that person knows it, evolved or not.
+func _skill_card(id: String, cb, size: Vector2, text := 19, who := {}) -> Dictionary:
+	var s := Skills.of(who, id)
 	var d := UI.card(cb, size, UI.GOLD if s.get("rare", false) else UI.class_color(s.cls).darkened(0.35), 12)
 	var h := HBoxContainer.new()
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -223,7 +267,7 @@ func _skill_card(id: String, cb, size: Vector2, text := 19) -> Dictionary:
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_child(v)
 	v.add_child(UI.line(s.name, 23, UI.BONE, "title"))
-	v.add_child(UI.line(("Rare. " if s.get("rare", false) else "") + ("%d Vigor" % s.cost if s.has("cost") else "Always on"), 15, UI.GOLD, "bold"))
+	v.add_child(UI.line(("Evolved. " if s.has("adds") else "") + ("Rare. " if s.get("rare", false) else "") + ("%d Vigor" % s.cost if s.has("cost") else "Always on"), 15, UI.GOLD, "bold"))
 	d.box.add_child(UI.rich(s.text, text))
 	d.node.tooltip_text = UI.wrap(UI.glossary(s.text), 58)
 	return d
@@ -250,6 +294,7 @@ func map_screen() -> void:
 						if k % 2 == 0:
 							m.draw_line(a.lerp(b, 0.1 + k * 0.09), a.lerp(b, 0.17 + k * 0.09), Color("5a2230") if hot else Color("8f7a55"), 6 if hot else 4, true))
 	var names := {fight = "Fight", elite = "Elite foe", vault = "Locked chapel: loot or fight", event = "Something odd", camp = "Camp", shop = "Pardoner", boss = Foes.DATA[Run.boss_of(R)].name}
+	var called := func(n: Dictionary) -> String: return Rooms.GOALS[n.goal].name if n.has("goal") else names[n.type]
 	for l in R.map.size():
 		for i in R.map[l].size():
 			var n: Dictionary = R.map[l][i]
@@ -260,10 +305,10 @@ func map_screen() -> void:
 			b.flat = true
 			for st in ["normal", "hover", "pressed", "disabled"]:
 				b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-			b.tooltip_text = names[n.type]
+			b.tooltip_text = UI.wrap(called.call(n) + ("\n\n" + Rooms.GOALS[n.goal].text + "\n\nPays 8 more gold, and always loot." if n.has("goal") else ""))
 			b.disabled = not can
 			_put(s, b, p.x - z / 2, p.y - z / 2, z, z)
-			var ic := UI.pic("n_" + n.type, z, z)
+			var ic := UI.pic("n_" + n.get("goal", n.type), z, z)
 			ic.pivot_offset = Vector2(z, z) / 2
 			b.add_child(ic)
 			if l < at_l + 1 or (l == at_l + 1 and not can):
@@ -278,7 +323,7 @@ func map_screen() -> void:
 					Sfx.play("move")
 					Run.travel(R, i)
 					refresh())
-				_put(s, UI.label(names[n.type], 18, Color("3a2027"), "bold", true), p.x - 85, p.y + z / 2 - 2, 170, 24)
+				_put(s, UI.label(called.call(n), 18, Color("3a2027"), "bold", true), p.x - 85, p.y + z / 2 - 2, 170, 24)
 			if l == at_l and i == R.at[1]:
 				_put(s, UI.figure("coffin", "", 84, 92), p.x - 42, p.y - 64)
 	if at_l < 0:
@@ -316,8 +361,8 @@ func _q_spoils(q: Dictionary) -> void:
 	_headline(s, "The %s is dead. For now." % "thing" if q.boss else "Still standing")
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 26)
-	_put(s, h, 200, 230)
-	for t in [["n_shop", "+%d gold" % q.gold], ["n_elite", "%d put down" % q.kills], ["crate", "%d crate%s" % [q.crates, "" if q.crates == 1 else "s"]], ["m_blade", "Best hit: %d" % q.best]]:
+	_put(s, h, 200 if q.get("goal", "") == "" else 87, 230)
+	for t in ([["n_" + q.goal, Rooms.GOALS[q.goal].name + ": done"]] if q.get("goal", "") != "" else []) + [["n_shop", "+%d gold" % q.gold], ["n_elite", "%d put down" % q.kills], ["crate", "%d crate%s" % [q.crates, "" if q.crates == 1 else "s"]], ["m_blade", "Best hit: %d" % q.best]]:
 		var p := PanelContainer.new()
 		p.custom_minimum_size = Vector2(200, 190)
 		var v := VBoxContainer.new()
@@ -373,7 +418,67 @@ func _q_draft(q: Dictionary) -> void:
 			for who in seen.keys().slice(0, 3):
 				d.box.add_child(UI.label("%s's %s" % [who, " and ".join(seen[who])], 15, UI.TEAL))
 		h.add_child(d.node)
-	_put(s, UI.button("Rest instead: heal %s 5" % c.name, func(): Run.skip_draft(R); refresh(), 18), 500, 536, 280, 44)
+	var ev := UI.button("Evolve a skill they know instead", func(): q.type = "evolve"; refresh(), 18)
+	ev.disabled = Skills.raw(c).is_empty()
+	_put(s, ev, 330, 540, 320, 48)
+	_put(s, UI.button("Rest instead: heal %s 5" % c.name, func(): Run.skip_draft(R); refresh(), 18), 670, 540, 280, 48)
+	_frame(s)
+
+## Any skill can evolve once, one of two ways: pick the skill on the left, then the way on the right.
+func _q_evolve(q: Dictionary) -> void:
+	var c: Dictionary = R.crew[q.ci]
+	var raw := Skills.raw(c)
+	var id: String = q.get("id", raw[0])
+	if not raw.has(id):
+		id = raw[0]
+	var s := _clear("bg_%d" % R.region, 0.6)
+	_headline(s, "Evolve one of %s's skills" % c.name, "Each skill evolves once, for good. It also gives 1 max HP.", 56)
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 8)
+	g.add_theme_constant_override("v_separation", 8)
+	_put(s, g, 40, 176)
+	for k in raw:
+		var d := UI.card(func(): q.id = k; Sfx.play("tap"); refresh(), Vector2(226, 52), UI.GOLD if k == id else UI.INK, 7)
+		var h := HBoxContainer.new()
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		d.box.add_child(h)
+		h.add_child(UI.pic(UI.mark(k), 32, 32))
+		h.add_child(UI.line(Skills.DATA[k].name, 18, UI.GOLD if k == id else UI.BONE, "bold"))
+		d.node.tooltip_text = UI.tip(UI.skill_tip(k))
+		g.add_child(d.node)
+	var now := UI.rich("%s now: %s" % [Skills.DATA[id].name, Skills.DATA[id].text], 19, UI.BONE)
+	_put(s, now, 540, 180, 690, 60)
+	for k in 2:
+		var e := Skills.at(id, k + 1)
+		var d := UI.card(func(): Sfx.play("win"); Run.evolve(R, id, k + 1); refresh(), Vector2(338, 260), UI.GOLD, 18)
+		d.box.add_child(UI.pic(UI.mark(id), 70, 70))
+		d.box.add_child(UI.label(e.name, 28, UI.GOLD, "title", true))
+		d.box.add_child(UI.rich(e.adds, 21, UI.BONE, true))
+		d.node.tooltip_text = UI.tip(UI.skill_tip(id, k + 1))
+		_put(s, d.node, 540 + k * 354, 256)
+	_put(s, UI.button("Back to new skills", func(): q.type = "draft"; refresh(), 18), 785, 540, 200, 48)
+	_frame(s)
+
+func _q_join(q: Dictionary) -> void:
+	var c: Dictionary = q.who
+	var s := _clear("bg_%d" % R.region, 0.55)
+	_headline(s, "%s owes you one" % c.name, "They will take a corner of the coffin, if there is one for them. Whoever they replace goes home.", 62)
+	_put(s, UI.figure(c.cls, c.race, 170, 186), 30, 180)
+	_put(s, UI.label("%s\n%s %s, level %d\n%d / %d HP" % [c.name, Data.RACES[c.race].name, Data.CLASSES[c.cls].name, c.level, c.hp, c.max], 19, UI.class_color(c.cls).lightened(0.25), "bold", true), 10, 372, 210, 80)
+	var f := HFlowContainer.new()
+	f.add_theme_constant_override("h_separation", 8)
+	f.add_theme_constant_override("v_separation", 8)
+	_put(s, f, 230, 180, 1030, 0)
+	for id in c.skills:
+		f.add_child(_skill_card(id, null, Vector2(248, 104), 14, c).node)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_put(s, row, 20, 540, 1240, 48)
+	for i in R.crew.size():
+		var m: Dictionary = R.crew[i]
+		row.add_child(UI.button("Take the empty corner" if m.gone else "Replace %s" % m.name, func(): Run.join(R, i); refresh(), 18))
+	row.add_child(UI.button("Send %s home: +30 gold" % c.name, func(): Run.join(R, -1); refresh(), 18))
 	_frame(s)
 
 func _q_swap(q: Dictionary) -> void:
@@ -384,7 +489,7 @@ func _q_swap(q: Dictionary) -> void:
 	_put(s, h, 40, 220)
 	for id in c.skills:
 		if Skills.is_active(id):
-			h.add_child(_skill_card(id, func(): Run.swap(R, id); refresh(), Vector2(232, 230), 17).node)
+			h.add_child(_skill_card(id, func(): Run.swap(R, id); refresh(), Vector2(232, 230), 17, c).node)
 	_put(s, UI.button("Keep these", func(): Run.swap(R, ""); refresh(), 20), 555, 500, 170, 50)
 	_frame(s)
 
@@ -465,7 +570,7 @@ func _q_shop(q: Dictionary) -> void:
 	g.add_theme_constant_override("h_separation", 14)
 	g.add_theme_constant_override("v_separation", 12)
 	_put(s, g, 58, 176, 1180, 0)
-	var other := {lesson = ["m_grit", "A lesson", "The least experienced crew member learns a skill."], heal = ["m_heart", "Ointment", "Everyone heals 7."], coffin = ["coffin", "Nails and pitch", "Coffin repaired 6."], pardon = ["m_shield", "Bulk pardon", "Everyone loses 3 Curse."], hire = ["n_elite", "A stranger for hire", "Someone takes the empty corner of the coffin."]}
+	var other := {lesson = ["m_grit", "A lesson", "The least experienced crew member learns or evolves a skill."], heal = ["m_heart", "Ointment", "Everyone heals 7."], coffin = ["coffin", "Nails and pitch", "Coffin repaired 6."], pardon = ["m_shield", "Bulk pardon", "Everyone loses 3 Curse."], hire = ["n_elite", "A stranger for hire", "Someone takes the empty corner of the coffin."]}
 	for i in q.goods.size():
 		var o: Dictionary = q.goods[i]
 		var t: Array = [o.id, Data.RELICS[o.id].name, Data.RELICS[o.id].text] if o.what == "relic" else other[o.what]

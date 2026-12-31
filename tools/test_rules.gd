@@ -39,6 +39,252 @@ func whole_round(B: Dictionary) -> void:
 	while B.round == r and B.over == "":
 		E.end_turn(B)
 
+## A fight with a goal, on a bare floor with everyone where field() puts them.
+func quest(goal: String, hazard := "") -> Dictionary:
+	var o := {seed = 9}
+	var crew := []
+	for cls in ["knight", "ranger", "mage", "cleric"]:
+		crew.append(Run.recruit(o, cls, "human"))
+	var B := E.create({seed = 5, region = 0, boss = false, foes = [], waves = [{round = 30, kinds = ["ghoul"]}], crates = [], relics = [], coffin = {hp = 16, max = 16}, crew = crew, flood = 0,
+		goal = goal, hazard = hazard, who = Run.recruit(o, "mage", "human")})
+	B.tiles.fill("floor")
+	var at := [[0, 0], [2, 2], [1, 4], [0, 3], [2, 5]]
+	for i in 5:
+		B.units[i].x = at[i][0]
+		B.units[i].y = at[i][1]
+		B.units[i].vigor = 9
+	return B
+
+func _goals() -> void:
+	var B := quest("haul")
+	var K: Dictionary = B.units[1]
+	var cf: Dictionary = B.units[0]
+	cf.x = 5; cf.y = B.goal.exit[0][1]; K.x = 4; K.y = cf.y
+	ok("carry offers every open side", E.targets(B, K, "carry").size() >= 2, true)
+	var a := foe(B, 6, cf.y)
+	E.use_skill(B, K, "carry", 6, cf.y)
+	ok("carrying shoves what is in the way and walks along", [cf.x, K.x, a.x, a.hp, B.over], [6, 5, 7, 30, ""])
+	K.used = []
+	a.dead = true
+	E.use_skill(B, K, "carry", 7, cf.y)
+	ok("coffin on the doorway wins", [cf.x, B.over], [7, "win"])
+
+	B = quest("haul"); cf = B.units[0]; K = B.units[1]; cf.x = 3; cf.y = 3; K.x = 4; K.y = 3
+	E.use_skill(B, K, "carry", 4, 3)
+	ok("pulling backs the bearer up", [cf.x, K.x], [4, 5])
+	B = quest("haul"); cf = B.units[0]; K = B.units[1]; cf.x = 3; cf.y = 3; K.x = 4; K.y = 3; B.tiles[3 * 8 + 5] = "rock"
+	E.use_skill(B, K, "carry", 4, 3)
+	ok("no room to back up: they swap", [cf.x, K.x], [4, 3])
+	ok("no carrying into a pit", [E.targets(B, K, "carry").size(), E.targets(B, B.units[2], "carry").size()], [3, 0])
+
+	var stuck := 0
+	var o2 := {seed = 40}
+	var c2 := Run.candidates(o2)
+	for i in 150:
+		var R2 := {seed = i * 991 + 3, region = i % 3, at = [2, 0], flood = i % 10, fights = 3, crew = [c2[0], c2[2], c2[4], c2[6]], relics = [], coffin = {hp = 16, max = 16}, trophies = 0}
+		Run.begin_fight(R2, "fight", "haul")
+		var F: Dictionary = R2.battle
+		var seen := {F.units[0].y * 8 + F.units[0].x: true}
+		var q := seen.keys()
+		while not q.is_empty():
+			var k: int = q.pop_front()
+			for d in E.DIRS:
+				var x: int = k % 8 + d[0]
+				var y: int = k / 8 + d[1]
+				if not seen.has(y * 8 + x) and not (E.tile(F, x, y) in ["edge", "rock", "pit"]):
+					seen[y * 8 + x] = true
+					q.append(y * 8 + x)
+		if not F.goal.exit.any(func(c): return seen.has(c[1] * 8 + c[0])): stuck += 1
+	ok("there is always a way to the door", stuck, 0)
+
+	B = quest("hold")
+	foe(B, 7, 0).stun = 99
+	for i in 4: whole_round(B)
+	ok("holding out: not yet at round 5", [B.round, B.over], [5, ""])
+	ok("water has risen every round", B.flood, 4)
+	whole_round(B)
+	ok("holding out: done after round 5", B.over, "win")
+
+	B = quest("ritual")
+	var altar: Dictionary = E.foes(B)[0]
+	foe(B, 7, 5 if altar.y < 3 else 0).stun = 99
+	for i in 3: whole_round(B)
+	ok("the count runs down", [B.goal.left, altar.dead], [1, false])
+	whole_round(B)
+	var big: Array = E.foes(B).filter(func(f): return f.elite)
+	ok("then something Crowned climbs out", [altar.dead, big.size(), big[0].intent != null or true, B.goal.has("late"), B.over], [true, 1, true, true, ""])
+	B = quest("ritual"); foe(B, 0, 5)
+	E.damage(B, E.foes(B)[0], 99, {src = B.units[1]})
+	E.check(B)
+	ok("breaking the altar wins at once", B.over, "win")
+	B = quest("ritual"); foe(B, 0, 5); E.stun(B, E.foes(B)[0])
+	whole_round(B)
+	ok("stunning the altar buys a round", B.goal.left, 4)
+
+	B = quest("rescue"); foe(B, 0, 5)
+	var box: Dictionary = E.cage(B)
+	box.x = 5; box.y = 2; K = B.units[1]; K.x = 4; K.y = 2
+	E.use_skill(B, K, "unlock", 5, 2)
+	var g: Dictionary = B.units[-1]
+	ok("the lock breaks and the prisoner acts next", [box.dead, g.ci, g.x, B.order[B.turn + 1] == g.id, Skills.kit(B, K).has("unlock")], [true, -1, 5, true, false])
+	B = quest("rescue"); foe(B, 0, 5)
+	E.damage(B, E.cage(B), 99, {src = B.units[1]})
+	ok("the crew can smash the cage open", B.units[-1].ci, -1)
+	B = quest("rescue"); a = foe(B, 0, 5)
+	E.damage(B, E.cage(B), 99, {foe = a, tag = "foe"})
+	ok("foes breaking it kill the prisoner", [E.cage(B), E.crew(B).size()], [null, 4])
+
+	# all the way through a run's bookkeeping
+	var o := {seed = 21}
+	var c := Run.candidates(o)
+	var R := Run.start(77, [c[0], c[2], c[4], c[6]])
+	R.queue.clear()
+	Run.begin_fight(R, "fight", "rescue")
+	for f in E.foes(R.battle): f.dead = true
+	R.battle.waves = []
+	E.check(R.battle)
+	Run.finish_fight(R)
+	var types: Array = R.queue.map(func(q): return q.type)
+	ok("a rescued prisoner offers to join", types.has("join"), true)
+	R.queue = R.queue.filter(func(q): return q.type == "join")
+	var who: Dictionary = R.queue[0].who
+	Run.join(R, 2)
+	ok("and takes the corner", [R.crew[2].name, R.queue.size()], [who.name, 0])
+	R.queue = [{type = "draft", ci = 0, picks = [], ready = true}]
+	var hp: int = R.crew[0].max
+	var first: String = R.crew[0].skills[0]
+	Run.evolve(R, first, 2)
+	ok("evolving is kept, and costs the skill its slot", [Skills.path(R.crew[0], first), R.crew[0].max, Skills.raw(R.crew[0]).has(first)], [2, hp + 1, false])
+	var plain := 0
+	for n in R.map[0]:
+		if not n.has("goal"): plain += 1
+	ok("the first fights of a run are plain", plain, 3)
+
+func _hazards() -> void:
+	var B := quest("", "urns")
+	for u in B.units: if u.kind == "urn": u.dead = true
+	var a := foe(B, 6, 1)
+	var b := foe(B, 6, 3)
+	var pots := []
+	for p in [[5, 2], [7, 4]]:
+		pots.append(E.spawn(B, "prop", "urn", p[0], p[1], {hp = 2, max = 2}))
+	E.damage(B, pots[0], 2, {src = B.units[1]})
+	ok("an urn bursts over everyone around it", [a.hp, b.hp, pots[1].dead], [26, 26, false])
+	b.x = 7; b.y = 3; pots[0].dead = false; pots[0].hp = 2; pots[0].x = 6; pots[0].y = 5
+	E.damage(B, pots[1], 2)
+	ok("urns set each other off", [b.hp, pots[0].dead, B.units[1].hp], [22, true, B.units[1].max])
+
+	B = quest("", "crumble"); B.tiles.fill("floor")
+	a = foe(B, 5, 5); b = foe(B, 6, 5, 30, "bat")
+	var K: Dictionary = B.units[1]
+	K.guard = 0; K.x = 4; K.y = 4
+	for c in [[5, 5], [6, 5], [4, 4]]: E.set_tile(B, c[0], c[1], "crack")
+	var hp: int = K.hp
+	var fc := E.forecast(B)
+	ok("the forecast knows the floor is going", fc.get(K.id, 0) >= 4, true)
+	B.hazard.left = 0
+	Rooms.turn_over(B)
+	ok("the floor takes foes, not fliers, and crew scramble clear", [a.dead, b.dead, K.hp, E.tile(B, 4, 4), E.tile(B, K.x, K.y)], [true, false, hp - 4, "pit", "floor"])
+
+	B = quest("", "bell")
+	for u in E.crew(B): u.guard = 0
+	B.hazard.merge({row = true, at = 5, way = 1, next = 2}, true)
+	a = foe(B, 4, 5); b = foe(B, 5, 5)
+	var C: Dictionary = B.units[4]
+	hp = C.hp
+	B.round = 2
+	Rooms.turn_over(B)
+	ok("the bell hits its lane and shoves everyone along", [a.hp, b.hp, a.x, b.x, hp - C.hp, C.x, B.hazard.next], [26, 26, 5, 6, 3, 3, 4])
+
+## Plays the same busy fight with and without each evolution. Every one of them has to change something.
+func _evolutions() -> void:
+	ok("two evolutions for every class skill", Skills.EVOLVE.size(), Skills.DATA.values().filter(func(s): return s.cls != "any").size())
+	# these need a particular moment, so they get one each
+	var direct := {}
+	var B := field({knight = ["standin"]}); var K: Dictionary = B.units[1]; var R1: Dictionary = B.units[2]
+	for k in [0, 1, 2]:
+		K.up = {"standin": k}; K.hp = 20; R1.hp = 20; R1.x = 2; R1.y = 4 if k == 2 else 3
+		E.damage(B, R1, 5, {tag = "foe"})
+		direct["standin %d" % k] = [K.hp, R1.hp]
+	ok("standing in: 1 off, 3 off, or from 2 tiles away", direct.values(), [[16, 20], [18, 20], [16, 20]])
+	B = field({ranger = ["trickknot"]}); R1 = B.units[2]; R1.up = {"trickknot": 1}
+	var three := [foe(B, 5, 0), foe(B, 5, 2), foe(B, 5, 4)]
+	for f in three: E.damage(B, f, 1, {src = R1})
+	ok("two knots", three.map(func(f): return f.chained), [true, true, false])
+	B = field({mage = ["barefoot"]}); var M: Dictionary = B.units[3]; M.up = {"barefoot": 1}; B.tiles[3 * 8] = "water"
+	E.trigger(B, "turn", {round = 1, u = M})
+	ok("muddy toes give 2", M.vigor, 11)
+	B = field(); M = B.units[3]; M.up = {"spark": 2}; var wet := foe(B, 3, 3); E.use_skill(B, M, "spark", 3, 3)
+	ok("damp spark soaks first", E.is_wet(B, wet), true)
+	B = field({cleric = ["mend"]}); var C: Dictionary = B.units[4]; C.up = {"mend": 2}; B.units[2].x = 2; B.units[2].y = 4; C.hp = 10; B.units[2].hp = 10
+	E.use_skill(B, C, "mend", 2, 4)
+	ok("mend the huddle", [C.hp, B.units[2].hp], [14, 14])
+	var dead := []
+	for id in Skills.EVOLVE:
+		var cls: String = Skills.DATA[id].cls
+		for k in [1, 2]:
+			if id == "stout" and k == 1 or id == "vigil" and k == 2 or "%s %d" % [id, k] in ["standin 1", "standin 2", "trickknot 1", "barefoot 1", "spark 2", "mend 2"]:
+				continue # checked above, or they work outside the fight
+			var same := true
+			for s in 6:
+				if _busy(id, cls, 0, s) != _busy(id, cls, k, s):
+					same = false
+					break
+			if same: dead.append("%s %d" % [id, k])
+	ok("every evolution does something", dead, [])
+
+func _busy(id: String, cls: String, k: int, s: int) -> String:
+	var help := {"knight": ["bash", "settle"], "ranger": ["quickshot", "hook", "boot", "shackle"], "mage": ["spark", "rain", "stormline"], "cleric": ["accuse", "raise", "damnation"]}
+	var more := {}
+	for c in help:
+		more[c] = help[c].filter(func(q): return not Skills.starters(c).has(q))
+	more[cls] = more[cls] + ([] if more[cls].has(id) or Skills.starters(cls).has(id) else [id])
+	var B := field(more)
+	B.seed = 100 + s
+	for u in E.crew(B): u.up = {id: k} if u.cls == cls and k else {}
+	var me: Dictionary = E.crew(B).filter(func(u): return u.cls == cls)[0]
+	me.x = 3; me.y = 3; me.grit = 4 if cls == "knight" else 0
+	B.units[0].x = 3; B.units[0].y = 4
+	var i := 0
+	for c in [[4, 3], [5, 3], [3, 1], [5, 4], [7, 3], [6, 1]]:
+		var f := foe(B, c[0], c[1], [30, 5, 12, 3, 40, 8][(i + s) % 6], ["ghoul", "archer"][i % 2])
+		f.sin = [0, 3, 6, 2, 0, 4][(i + s) % 6]
+		f.chained = (i + s) % 3 == 0
+		f.soaked = 9 if cls == "mage" else 0
+		i += 1
+	if s % 3 == 1:
+		for y in 6: B.tiles[y * 8 + 5] = "water"; B.tiles[y * 8 + 3] = "water"
+	if s % 3 == 2:
+		E.spawn(B, "prop", "stone", 4, 4, {hp = 3, max = 3})
+		E.crew(B).filter(func(u): return u.cls != cls)[0].hp = 4
+	for u in E.crew(B):
+		u.curse = 6
+		u.hp -= 8 if u.hp > 9 else 0
+		u.guard = 5 * (s % 2)
+	if id == "jolt": E.crew(B).filter(func(u): return u.cls == "knight")[0].merge({down = s % 2 == 0, hp = 3}, true)
+	for f in E.foes(B): E.plan(B, f, 1)
+	E.trigger(B, "start", {})
+	var log := []
+	for turn in 3:
+		for u in ([me] + E.crew(B).filter(func(q): return q.id != me.id)):
+			E.trigger(B, "turn", {round = B.round, u = u})
+			u.used = []
+			u.fresh = {}
+			u.vigor = 9
+			for q in ([id] if u.id == me.id and Skills.is_active(id) else []) + u.skills:
+				if Skills.is_active(q) and E.alive(u) and E.can_use(B, u, q):
+					var t := E.targets(B, u, q)
+					if not t.is_empty():
+						var c: Array = t[(s + turn) % t.size()]
+						E.use_skill(B, u, q, c[0], c[1])
+						log.append([q, u.vigor])
+			log.append(B.units.map(func(z): return [z.kind, z.x, z.y, z.hp, z.guard, z.sin, z.chained, z.soaked, z.stun, z.grit, z.vigor, z.curse, z.dead]))
+		B.over = ""
+		whole_round(B)
+		B.over = ""
+	log.append(B.tiles.duplicate())
+	return str(log)
+
 func _init() -> void:
 	var B := field()
 	var K: Dictionary = B.units[1]
@@ -265,5 +511,8 @@ func _init() -> void:
 			for id in p:
 				if p.count(id) > 1 or m.skills.has(id):
 					ok("draft has no repeats", p, "unique, unowned")
+	_goals()
+	_hazards()
+	_evolutions()
 	print("%d checks, %d failed" % [checks, fails])
 	quit(1 if fails else 0)

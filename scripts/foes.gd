@@ -28,6 +28,8 @@ const DATA := {
 	"icon": {name = "Weeping Icon", hp = 34, speed = 5, armor = 1, move = 0, elite = true, text = "Never moves. Heals every other foe for 5 on one turn, then burns along its diagonals on the next."},
 	"jester": {name = "Royal Jester", hp = 44, speed = 9, move = 6, fly = true, elite = true, text = "Leaps over anything and throws knives 3 tiles along the diagonals. Stand beside it, not cornerwise."},
 	"champion": {name = "King's Champion", hp = 46, speed = 5, armor = 1, move = 4, elite = true, atk = {p = "sweep", dmg = 6}, text = "Armoured. Raises his shield for 7 Guard every turn. Sin and collisions with a pit do not care about shields."},
+	# Not a creature, but it has a turn
+	"altar": {name = "Kneeling Altar", hp = 18, speed = 1, move = 0, anchored = true, text = "Something is being called through it. Break it before the count runs out. Stunning it buys a round. Cannot be Shoved: trying counts as a collision."},
 	# Bosses. Two for each level; a run meets one of them.
 	"sexton": {name = "The Sexton", hp = 100, speed = 3, move = 2, size = 2, boss = true, anchored = true, text = "Digs graves for a living, and is not picky about who is ready. Leaves pits behind."},
 	"mare": {name = "The Hearse Mare", hp = 95, speed = 7, move = 4, size = 2, boss = true, anchored = true, text = "Still pulling. Gallops the length of the field and flattens whatever is in the lane. At half HP she breaks loose and gets faster."},
@@ -165,6 +167,10 @@ static func plan(B: Dictionary, e: Dictionary, _for_round: int) -> bool:
 		_boss(B, e)
 		return true
 	match e.kind:
+		"altar":
+			var left: int = B.goal.left
+			e.intent = {p = "special", dmg = 0, label = "The ritual ends in %d round%s" % [left, "" if left == 1 else "s"], what = "ritual"}
+			return true
 		"widow":
 			_keep_away(B, e)
 			e.intent = {p = "special", dmg = 0, label = "Hatches a Ghoul", what = "ghoul", n = 1}
@@ -445,6 +451,9 @@ static func _call(B: Dictionary, e: Dictionary, what, n: int) -> void:
 
 static func special(B: Dictionary, e: Dictionary, it: Dictionary) -> void:
 	match str(it.what):
+		"ritual":
+			Rooms.chant(B, e)
+			return
 		"kneel":
 			for u in E.crew(B):
 				E.pull(B, u, e, 2, e)

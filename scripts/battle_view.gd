@@ -45,6 +45,8 @@ var fast := false
 var fx := BattleFx.new()
 var spin_to := 0.0     # where the turn is heading
 var see := false       # the player asked to see through everyone
+var room := {}         # the hazard as currently shown
+var met: Control       # the note that explains a kind of fight the first time
 var ghost := 0.0       # how faded everyone is right now, 0 to 1
 static var pace := 1.0  # tests raise this so they do not sit through every animation
 
@@ -60,6 +62,7 @@ func _ready() -> void:
 	spin_to = roundf(spin)
 	spin = spin_to
 	tiles = B.tiles.duplicate()
+	room = B.get("hazard", {}).duplicate()
 	for u in B.units:
 		if not u.dead:
 			V[u.id] = _shown(u)
@@ -69,9 +72,13 @@ func _ready() -> void:
 	add_child(hud)
 	line = E.upcoming(B)
 	_changed()
-	say_banner("%s" % (Foes.DATA[Run.boss_of(R)].name if B.boss else "Round %d" % B.round))
+	var goal: String = B.get("goal", {}).get("kind", "")
+	say_banner("%s" % (Foes.DATA[Run.boss_of(R)].name if B.boss else (Rooms.GOALS[goal].name if goal != "" and B.round == 1 else "Round %d" % B.round)))
 	if R.fights == 0 and B.round == 1:
 		show_help()
+	elif goal != "" and not R.get("met", []).has(goal):
+		R.met = R.get("met", []) + [goal]
+		show_goal()
 
 func _shown(u: Dictionary) -> Dictionary:
 	return {pos = at(u.x, u.y, u.size), hp = u.hp, guard = u.guard, alpha = 0.35 if u.down else 1.0, flash = 0.0, hop = 0.0, lunge = Vector2.ZERO, gone = u.down, u = u,
@@ -230,6 +237,7 @@ func do_undo() -> void:
 	old.fx = []
 	R.battle = old
 	B = old
+	tiles = B.tiles.duplicate()
 	for u in B.units:
 		if not u.dead:
 			V[u.id] = _shown(u)
@@ -280,6 +288,8 @@ func pick_cell(p: Vector2) -> Vector2i:
 	var me = unit(sel) if sel >= 0 else null
 	if skill != "" and me != null:
 		var kind: String = Skills.DATA[skill].aim
+		if kind == "cage" and not targets.is_empty() and E.inb(c.x, c.y):
+			return Vector2i(targets[0][0], targets[0][1])
 		if kind == "self" and E.inb(c.x, c.y):
 			return Vector2i(me.x, me.y) # nothing to aim: a click anywhere on the field will do
 		if kind == "dir" and E.inb(c.x, c.y) and (c.x == me.x) != (c.y == me.y):
@@ -324,8 +334,13 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		KEY_Q: turn_field(-1)
 		KEY_R: turn_field(1)
 		KEY_F: see_through()
+		KEY_C, KEY_V:
+			var id := "carry" if e.keycode == KEY_C else "unlock"
+			if sel >= 0 and Skills.kit(B, unit(sel)).has(id):
+				pick_skill(id)
 		KEY_ESCAPE:
 			if help: help.queue_free(); help = null
+			if met: met.queue_free(); met = null
 			skill = ""
 			_retarget()
 			_hud()
@@ -389,6 +404,7 @@ func _process(dt: float) -> void:
 func _settle() -> void:
 	_face_up()
 	tiles = B.tiles.duplicate()
+	room = B.get("hazard", {}).duplicate()
 	line = E.upcoming(B)
 	for u in B.units:
 		if E.alive(u) and V.has(u.id):
@@ -449,7 +465,7 @@ func _play(e: Dictionary) -> float:
 					fx.shake = 18
 			Sfx.play("die")
 			if v.u.side == "crew": _float(e.id, "%s falls" % v.u.name, UI.RED)
-			return 0.3
+			return 0.06 if v.u.kind in ["urn", "cage"] else 0.3
 		"heal":
 			if v == null: return 0.0
 			v.hp = e.hp
@@ -510,6 +526,16 @@ func _play(e: Dictionary) -> float:
 			return Moves.skill(self, e)
 		"tile":
 			tiles[e.y * E.W + e.x] = e.to
+			if e.to == "crack":
+				Sfx.play("bump")
+				fx.dust(at(e.x, e.y), 5)
+				return 0.06
+			if e.to == "pit":
+				Sfx.play("bump")
+				fx.dust(at(e.x, e.y), 7)
+				fx.burst(at(e.x, e.y), Color("6d6058"), 8, 130, {tex = "fx_shard", size = 9.0, life = 0.6, up = 60.0, g = 620.0})
+				fx.shake = 8
+				return 0.12
 			if e.to == "water":
 				Sfx.play("water")
 				fx.splash(at(e.x, e.y), 4)
@@ -523,6 +549,16 @@ func _play(e: Dictionary) -> float:
 				return 0.1
 			v.hop = 0.8
 			return 0.22
+		"bell":
+			var a := at(e.cells[0][0], e.cells[0][1]) - Vector2(0, 150)
+			var b := at(e.cells[-1][0], e.cells[-1][1]) - Vector2(0, 150)
+			fx.shot("bell", a, b, 0.55, {arc = -105.0, size = 170.0, spin = 0.001})
+			fx.after(0.27, func():
+				Sfx.play("bell")
+				fx.shake = 15
+				for i in 3: fx.ring((a + b) / 2 + Vector2(0, 110), 150, UI.GOLD, 0.5, {delay = i * 0.1, w = 5.0}))
+			room = {}
+			return 0.4
 		"round":
 			shown_round = e.n
 			say_banner("Round %d" % e.n)
@@ -739,12 +775,21 @@ func _draw() -> void:
 		for s in B.spawns:
 			_mark([s.x, s.y], UI.PURPLE, 0.6)
 			_text(at(s.x, s.y) + Vector2(0, 6), "something stirs", 15, UI.PURPLE)
-		if B.flood < 6:
-			var every := 1 if E.relic(B, "moondial") else 2
-			var next: int = 3 if B.round < 3 else B.round + every - (B.round - 3) % every
-			if next - B.round == 1:
-				for y in E.H:
-					_mark([B.flood, y], UI.TEAL, 0.5, 1.5)
+		if E.floods(B, B.round + 1):
+			for y in E.H:
+				_mark([B.flood, y], UI.TEAL, 0.5, 1.5)
+		if room.get("kind", "") == "bell" and room.next == B.round + 1:
+			# the bell's lane, with arrows the way it will go
+			var way := Vector2(room.way, 0) if room.row else Vector2(0, room.way)
+			for c in Rooms.lane(B):
+				_mark(c, Color("f0a037"), 0.7, 2.0)
+				var m := at(c[0], c[1])
+				var to := (at(c[0] + way.x, c[1] + way.y) - m) * 0.2
+				var side := to.orthogonal() * 0.9
+				draw_colored_polygon(PackedVector2Array([m + to, m - to + side, m - to - side]), Color(Color("ffc66a"), 0.75 + 0.2 * sin(clock * 5 + c[0] + c[1])))
+		for i in tiles.size():
+			if tiles[i] == "crack":
+				_mark([i % E.W, i / E.W], Color("f0a037"), 0.86 + 0.02 * sin(clock * 9 + i), 2.0)
 	if idle and E.alive(u):
 		_mark([u.x, u.y], UI.GOLD, 0.95, 4)
 		for c in reach:
@@ -772,9 +817,20 @@ func _draw() -> void:
 	for id in V:
 		if V[id].alpha > 0.01:
 			things.append([V[id].pos.y + (0.5 if not V[id].gone else -8.0), "unit", id])
+	if room.get("kind", "") == "bell" and room.has("at"):
+		things.append([999.0, "bell", 0])
 	things.sort_custom(func(a, b): return a[0] < b[0])
 	for t in things:
 		match t[1]:
+			"bell":
+				var lane := Rooms.lane({hazard = room})
+				var step := at(lane[0][0], lane[0][1]) - at(lane[1][0], lane[1][1])
+				var sway := sin(clock * 1.6) * (0.12 if room.get("next", 0) == B.round + 1 else 0.04)
+				draw_set_transform(at(lane[0][0], lane[0][1]) + step * 0.9 - Vector2(0, 170), sway)
+				draw_line(Vector2(0, -260), Vector2(0, 8), UI.INK, 7)
+				draw_line(Vector2(0, -260), Vector2(0, 8), Color("8a5a30"), 3)
+				_sprite("bell", Vector2(0, 104), 118, Color(1, 1, 1, 1 - 0.7 * ghost))
+				draw_set_transform(Vector2.ZERO)
 			"rock":
 				_sprite("rock", t[2] + Vector2(0, 14), 96)
 			"item":
@@ -803,7 +859,7 @@ func _draw() -> void:
 			var a := clampf(2.2 - maxf(0, f.t) * 2, 0, 1)
 			_text(f.p - Vector2(0, maxf(0, f.t) * 34), f.s, f.z, Color(f.c, a), "bold", int(7 * a))
 	if banner_t > 0 and banner != "":
-		_text(Vector2(620, 92), banner, 46, Color(UI.BONE, minf(1, banner_t * 2)), "title", int(12 * minf(1, banner_t * 2)))
+		_text(Vector2(620, 138), banner, 46, Color(UI.BONE, minf(1, banner_t * 2)), "title", int(12 * minf(1, banner_t * 2)))
 
 ## Whatever a boss is standing in front of, drawn again over it: people, and the edges of tiles that matter.
 func _show_hidden(u) -> void:
@@ -855,6 +911,12 @@ func _floor() -> void:
 			continue
 		var k := TW / 232.0
 		draw_texture_rect(UI.tex(name), Rect2(c.x - 132 * k, c.y - 66 * k + bob, 264 * k, 200 * k), false)
+		if t == "crack":
+			draw_texture_rect(UI.tex("crack"), Rect2(c.x - 132 * k + sin(clock * 31 + x) * 0.7, c.y - 66 * k, 264 * k, 200 * k), false)
+		elif E.is_exit(B, x, y):
+			draw_texture_rect(UI.tex("exit"), Rect2(c.x - 132 * k, c.y - 66 * k + bob, 264 * k, 200 * k), false, Color(1, 1, 1, 0.85 + 0.15 * sin(clock * 2.4)))
+			for i in 4:
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-30, 0), c + Vector2(30, 0), c + Vector2(44, -40.0 * (i + 1)), c + Vector2(-44, -40.0 * (i + 1))]), Color(1, 0.8, 0.42, 0.055))
 
 func _unit(id: int, veil := 1.0) -> void:
 	var v: Dictionary = V[id]
@@ -864,7 +926,10 @@ func _unit(id: int, veil := 1.0) -> void:
 	var h := 252.0 if big else 112.0
 	if u.elite: h = 134
 	if u.kind == "coffin": h = 116
-	if u.kind in ["stone", "totem"]: h = 104
+	if u.kind in ["stone", "totem"]: h = 104 if u.max < 9 or u.kind == "totem" else 128
+	if u.kind == "urn": h = 84
+	if u.kind == "cage": h = 130
+	if u.kind == "altar": h = 142
 	if ghost > 0 and not v.gone and veil == 1.0:
 		# faded figures still show whose tile is whose
 		var col := UI.RED if u.side == "foe" else (UI.class_color(u.cls).lightened(0.2) if u.side == "crew" else UI.GOLD)
@@ -921,8 +986,19 @@ func _unit(id: int, veil := 1.0) -> void:
 			pose.root.rot += v.sink * 2.4
 			mod.a *= 1.0 - v.sink
 		Rig.draw(self, kind, u.race, foot + Vector2(0, 26 if big else 0), h, v.look, pose, mod)
+	elif u.kind == "cage":
+		if not v.gone:
+			var c2: Dictionary = B.goal.get("who", {})
+			if not c2.is_empty():
+				Rig.draw(self, c2.cls, c2.race, foot - Vector2(0, 5), 84, -1.0, Rig.idle(c2.cls, clock, id), mod)
+		_sprite("cage", foot + Vector2(0, 4), h * v.rise, mod)
 	else:
-		_sprite(name, foot, h, mod, u.side == "foe")
+		if u.kind == "urn" and not v.gone: # it gurgles
+			draw_set_transform(foot, sin(clock * 2.2 + id) * 0.03, Vector2(1 + sin(clock * 4.4 + id) * 0.025, 1 - sin(clock * 4.4 + id) * 0.025))
+			_sprite(name, Vector2.ZERO, h * v.rise, mod)
+			draw_set_transform(Vector2.ZERO)
+		else:
+			_sprite(name, foot, h, mod, u.side == "foe")
 	if u.stun and not v.gone:
 		for i in 3:
 			var a := clock * 3.2 + i * TAU / 3
@@ -956,13 +1032,15 @@ func _plate(id: int, idle: bool) -> void:
 			sx += 25
 	if not idle or B.over != "":
 		return
-	var tall := 226.0 if big else (118.0 if u.elite else 98.0)
+	var tall := 226.0 if big else (118.0 if u.elite else (126.0 if u.kind == "altar" else 98.0))
 	var head: Vector2 = v.pos + Vector2(0, -tall)
 	if u.side == "foe":
 		if u.stun:
 			_icon("m_stun", head, 28)
 		elif u.intent != null:
 			_icon("n_event" if u.intent.p == "special" and u.intent.dmg == 0 else "m_blade", head + Vector2(-9, 0), 25)
+			if u.kind == "altar":
+				_text(head + Vector2(13, 8), str(B.goal.left), 24, UI.PURPLE)
 			if u.intent.dmg > 0:
 				_text(head + Vector2(13, 8), str(E.foe_dmg(B, u, u.intent)), 21, Color("ff8a78"))
 	var now: Dictionary = fc
@@ -1053,15 +1131,18 @@ func _hud() -> void:
 	over_id = -1
 	shown_round = B.round
 	_strip()
+	_goal_plate()
 	# crew, left
 	var col := VBoxContainer.new()
 	col.position = Vector2(12, 12)
 	hud.add_child(col)
+	var many: bool = B.units.filter(func(q): return q.side == "crew").size() > 4
+	if many: col.add_theme_constant_override("separation", 2)
 	for u in B.units:
 		if u.side != "crew":
 			continue
 		var on: bool = u.id == sel
-		var c := UI.card((func(): select(u.id)) if E.alive(u) else null, Vector2(206, 92), UI.GOLD if on else UI.INK, 8)
+		var c := UI.card((func(): select(u.id)) if E.alive(u) else null, Vector2(206, 92), UI.GOLD if on else UI.INK, 4 if many else 8)
 		var h := HBoxContainer.new()
 		h.mouse_filter = MOUSE_FILTER_IGNORE
 		c.box.add_child(h)
@@ -1078,8 +1159,8 @@ func _hud() -> void:
 		col.add_child(c.node)
 	# loot, under the crew
 	var loot := HFlowContainer.new()
-	loot.position = Vector2(14, 420)
-	loot.custom_minimum_size = Vector2(206, 0)
+	loot.position = Vector2(226, 72) if many else Vector2(14, 420)
+	loot.custom_minimum_size = Vector2(70 if many else 206, 0)
 	loot.add_theme_constant_override("h_separation", 2)
 	hud.add_child(loot)
 	for id in B.relics:
@@ -1137,7 +1218,7 @@ func _hud() -> void:
 		if not Skills.is_active(id):
 			continue
 		i += 1
-		var s: Dictionary = Skills.DATA[id]
+		var s := Skills.of(u, id)
 		var ok := acting() and E.can_use(B, u, id)
 		var c := UI.card(func(): pick_skill(id), Vector2(196, 116), UI.GOLD if skill == id else UI.class_color(u.cls).darkened(0.35), 8)
 		c.node.disabled = not ok
@@ -1153,10 +1234,27 @@ func _hud() -> void:
 		nv.add_theme_constant_override("separation", -3)
 		nv.mouse_filter = MOUSE_FILTER_IGNORE
 		h.add_child(nv)
-		nv.add_child(UI.line("%d. %s" % [i, s.name], 16, UI.BONE, "bold"))
+		nv.add_child(UI.line("%d. %s" % [i, s.name], 16 if s.name.length() < 17 else 14, UI.GOLD if s.has("adds") else UI.BONE, "bold"))
 		nv.add_child(UI.line("Used" if used else "Not their turn" if not acting() else "%d Vigor" % s.cost, 15, UI.DIM if used else UI.GOLD, "bold"))
-		c.box.add_child(UI.rich(s.text if s.text.length() < 92 else s.text.get_slice(". ", 0) + "...", 14, UI.DIM.lightened(0.2)))
+		c.box.add_child(UI.rich(s.text if s.text.length() < 92 else (s.adds if s.has("adds") else s.text.get_slice(". ", 0) + "..."), 14, UI.DIM.lightened(0.2)))
 		row.add_child(c.node)
+	# what anyone can do
+	var spot := Vector2(878, 538)
+	for id in Skills.kit(B, u).filter(func(k): return Skills.DATA[k].cls == "any"):
+		var s: Dictionary = Skills.DATA[id]
+		var ok := acting() and E.can_use(B, u, id) and not E.targets(B, u, id).is_empty()
+		var b := UI.button("%s  [%s]" % [s.name if not u.used.has(id) else "Carried already", {carry = "C", unlock = "V"}[id]], func(): pick_skill(id), 16)
+		b.position = spot
+		b.size = Vector2(206, 48)
+		b.icon = UI.tex(UI.mark(id))
+		b.expand_icon = true
+		b.disabled = not ok
+		if skill == id or (ok and id == "unlock"):
+			b.add_theme_stylebox_override("normal", UI.box(UI.PANEL2, UI.GOLD))
+		b.mouse_entered.connect(func(): hover_skill = id; info_key = "")
+		b.mouse_exited.connect(func(): if hover_skill == id: hover_skill = ""; info_key = "")
+		hud.add_child(b)
+		spot.y -= 52
 	var pas: Array = u.skills.filter(func(k): return not Skills.is_active(k))
 	if not pas.is_empty():
 		var flow := HBoxContainer.new()
@@ -1188,7 +1286,7 @@ func _show_info() -> void:
 		info.add_child(l)
 	var sk := hover_skill if hover_skill != "" else skill
 	if sk != "":
-		var s: Dictionary = Skills.DATA[sk]
+		var s := Skills.of(unit(sel), sk) if sel >= 0 else Skills.at(sk, 0)
 		add.call(s.name, 24, UI.GOLD, "title")
 		add.call(s.text, 18)
 		if sk == skill:
@@ -1203,6 +1301,8 @@ func _show_info() -> void:
 		add.call(Foes.full_name(o), 24, UI.RED.lightened(0.2), "title")
 		add.call("%d / %d HP%s" % [o.hp, o.max, ". Armour %d" % o.armor if o.armor else ""], 17, UI.BONE, "bold")
 		add.call(d.text)
+		if o.kind == "altar":
+			add.call(Rooms.GOALS.ritual.text, 15, UI.DIM.lightened(0.2))
 		if o.boss:
 			add.call(Foes.HEAVY, 15, UI.DIM.lightened(0.2))
 		if o.stun:
@@ -1216,6 +1316,16 @@ func _show_info() -> void:
 		add.call("The King's coffin", 24, UI.GOLD, "title")
 		add.call("%d / %d HP" % [o.hp, o.max], 17, UI.BONE, "bold")
 		add.call("If it breaks, he gets out and the descent is over. It cannot move by itself, but it can be dragged and shoved. Standing in water costs it 1 HP a round.")
+	elif o != null and o.kind == "urn":
+		add.call("Bloated urn", 24, UI.GOLD, "title")
+		add.call("%d HP. Bursts when broken: %d damage to every foe around it, corners too, 3 to crew and 2 to the coffin. Shove it into something and it breaks." % [o.hp, Rooms.force(B)])
+	elif o != null and o.kind == "cage":
+		add.call("%s, in a cage" % B.goal.who.name, 24, UI.GOLD, "title")
+		add.call("%s %s. The cage has %d HP, and if foes break it open they do not stop there." % [Data.RACES[B.goal.who.race].name, Data.CLASSES[B.goal.who.cls].name, o.hp])
+		add.call("Stand beside it and press V, or smash it open yourselves.", 17, UI.GOLD, "bold")
+	elif o != null and o.side == "prop":
+		add.call(o.name, 24, UI.GOLD, "title")
+		add.call("%d HP. Blocks paths and attacks until it is broken." % o.hp)
 	elif o != null and o.side == "crew":
 		add.call(o.name, 24, UI.class_color(o.cls).lightened(0.2), "title")
 		add.call("%s %s, %d / %d HP" % [Data.RACES[o.race].name, Data.CLASSES[o.cls].name, o.hp, o.max], 17)
@@ -1231,6 +1341,15 @@ func _show_info() -> void:
 		if it != null:
 			add.call("A crate", 24, UI.GOLD, "title")
 			add.call("Walk onto it to claim it. Gone in %d rounds." % it.t)
+		elif E.is_exit(B, hover.x, hover.y):
+			add.call("The way out", 24, UI.GOLD, "title")
+			add.call("Get the coffin onto either of these tiles and the fight is won.")
+		elif tl == "crack":
+			add.call("Cracked floor", 24, UI.GOLD, "title")
+			add.call("Falls away when this round ends. Foes standing here go with it. Crew scramble clear and take 4, the coffin 2.")
+		elif Rooms.lane(B).any(func(c): return c[0] == hover.x and c[1] == hover.y):
+			add.call("The bell's lane", 24, UI.GOLD, "title")
+			add.call("The bell swings down here at the end of %s: %d to foes, 3 to crew, 2 to the coffin, and everyone is Shoved 1 along." % ["this round" if B.hazard.next == B.round + 1 else "next round", Rooms.force(B)])
 		elif tl == "pit":
 			add.call("Pit", 24, UI.GOLD, "title")
 			add.call("Foes shoved in here do not come back. Crew cling to the edge and take 4.")
@@ -1243,7 +1362,60 @@ func _show_info() -> void:
 		else:
 			add.call("Round %d" % B.round, 24, UI.GOLD, "title")
 			add.call("Red tiles will be hit on that foe's turn, whoever is standing there. That includes other foes.", 17)
-			add.call("Water rises every %s from round 3." % ("round" if E.relic(B, "moondial") else "other round"), 16, UI.TEAL)
+			var hold: bool = B.get("goal", {}).get("kind", "") == "hold"
+			add.call("Water rises every %s." % ("round" if hold else ("round from round 3" if E.relic(B, "moondial") else "other round from round 3")), 16, UI.TEAL)
+
+## What this fight is about, under the turn order.
+func _goal_plate() -> void:
+	var goal := Rooms.status(B)
+	var z: String = B.get("hazard", {}).get("kind", "")
+	var parts := []
+	if goal != "": parts.append(["n_" + B.goal.kind, goal, UI.GOLD, Rooms.GOALS[B.goal.kind].text])
+	if z != "": parts.append(["", Rooms.HAZARDS[z].short, Color("f0a037"), "%s. Hover the marked tiles to see what happens there." % Rooms.HAZARDS[z].name if z != "urns" else "Corpse gas. Hover an urn to see what it does."])
+	if parts.is_empty():
+		return
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 8)
+	h.position = Vector2(300, 66)
+	h.size = Vector2(650, 34)
+	h.mouse_filter = MOUSE_FILTER_IGNORE
+	hud.add_child(h)
+	for t in parts:
+		var p := PanelContainer.new()
+		p.add_theme_stylebox_override("panel", UI.box(Color(UI.DARK, 0.9), t[2].darkened(0.35), 2, 6))
+		p.tooltip_text = UI.wrap(t[3])
+		h.add_child(p)
+		var b := HBoxContainer.new()
+		b.mouse_filter = MOUSE_FILTER_IGNORE
+		p.add_child(b)
+		if t[0] != "": b.add_child(UI.pic(t[0], 24, 24))
+		b.add_child(UI.line(t[1], 17, t[2], "bold"))
+
+## Explains this kind of fight, the first time one comes up in a run.
+func show_goal() -> void:
+	var g: Dictionary = Rooms.GOALS[B.goal.kind]
+	met = ColorRect.new()
+	met.color = Color(0.03, 0.02, 0.03, 0.6)
+	met.set_anchors_preset(PRESET_FULL_RECT)
+	add_child(met)
+	var p := PanelContainer.new()
+	p.position = Vector2(380, 210)
+	p.custom_minimum_size = Vector2(520, 0)
+	p.add_theme_stylebox_override("panel", UI.box(UI.PANEL, UI.GOLD, 3, 24))
+	met.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 12)
+	p.add_child(v)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 16)
+	h.add_child(UI.pic("n_" + B.goal.kind, 64, 64))
+	h.add_child(UI.line(g.name, 42, UI.GOLD, "title"))
+	v.add_child(h)
+	var l := UI.rich(g.text, 21)
+	l.custom_minimum_size.x = 470
+	v.add_child(l)
+	v.add_child(UI.button("Right then", func(): met.queue_free(); met = null, 22))
 
 func _card_line(u: Dictionary) -> String:
 	if u.down:
@@ -1286,12 +1458,12 @@ func show_help() -> void:
 	help.set_anchors_preset(PRESET_FULL_RECT)
 	add_child(help)
 	var p := PanelContainer.new()
-	p.position = Vector2(270, 16)
+	p.position = Vector2(270, 6)
 	p.custom_minimum_size = Vector2(740, 0)
-	p.add_theme_stylebox_override("panel", UI.box(UI.PANEL, UI.GOLD, 3, 26))
+	p.add_theme_stylebox_override("panel", UI.box(UI.PANEL, UI.GOLD, 3, 18))
 	help.add_child(p)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 7)
 	p.add_child(v)
 	v.add_child(UI.label("How to stay above ground", 38, UI.GOLD, "title"))
 	for t in [["coffin", "Protect the coffin. If it breaks, or the whole crew falls, the descent is over."],
@@ -1301,6 +1473,7 @@ func show_help() -> void:
 		["m_vigor", "Turns run fastest first, shown along the top. On their turn, crew can move once, spend 2 Vigor, and use each skill once. Hover a target to see exactly what will happen."],
 		["m_chain", "Skills feed each other. Chain foes together, soak them, pile on Sin, then hurt just one."],
 		["n_event", "Something in the way? Q and R turn the field. F fades everyone, or hold Alt for a quick look."],
+		["coffin", "From beside the coffin, press C to carry it 1 tile for 1 Vigor. Some fights end another way than killing: the line under the turn order says how."],
 		["m_water", "Water creeps in from behind. Crates vanish after a few rounds. Do not dawdle."]]:
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 16)
