@@ -26,6 +26,11 @@ func field(skills := {}, relics := []) -> Dictionary:
 		u.vigor = 9
 	return B
 
+func plain(c: Dictionary) -> Dictionary:
+	for k in c.quirks.duplicate():
+		Folk.take(c, k)
+	return c
+
 func foe(B: Dictionary, x: int, y: int, hp := 30, kind := "ghoul") -> Dictionary:
 	var f := E.spawn_foe(B, kind, x, y)
 	f.hp = hp
@@ -44,9 +49,9 @@ func quest(goal: String, hazard := "") -> Dictionary:
 	var o := {seed = 9}
 	var crew := []
 	for cls in ["knight", "ranger", "mage", "cleric"]:
-		crew.append(Run.recruit(o, cls, "human"))
+		crew.append(plain(Run.recruit(o, cls, "human")))
 	var B := E.create({seed = 5, region = 0, boss = false, foes = [], waves = [{round = 30, kinds = ["ghoul"]}], crates = [], relics = [], coffin = {hp = 16, max = 16}, crew = crew, flood = 0,
-		goal = goal, hazard = hazard, who = Run.recruit(o, "mage", "human")})
+		goal = goal, hazard = hazard, who = plain(Run.recruit(o, "mage", "human"))})
 	B.tiles.fill("floor")
 	var at := [[0, 0], [2, 2], [1, 4], [0, 3], [2, 5]]
 	for i in 5:
@@ -54,6 +59,192 @@ func quest(goal: String, hazard := "") -> Dictionary:
 		B.units[i].y = at[i][1]
 		B.units[i].vigor = 9
 	return B
+
+## The same field, with quirks and settled bonds: {cls: [quirks]}, [[cls, cls, perk]].
+func folk(quirks := {}, bonds := []) -> Dictionary:
+	var B := field()
+	B.bonds = []
+	B.close = {}
+	for u in E.crew(B):
+		u.quirks = quirks.get(u.cls, [])
+	for b in bonds:
+		var two := E.crew(B).filter(func(u): return u.cls in [b[0], b[1]])
+		B.bonds.append({a = two[0].id, b = two[1].id, perk = b[2]})
+	return B
+
+func _folk() -> void:
+	# knight 2,2; ranger 1,4; mage 0,3; cleric 2,5
+	var B := folk({knight = ["brawler"], ranger = ["brawler"]})
+	var a := foe(B, 3, 2)
+	E.use_skill(B, B.units[1], "bash", 3, 2)
+	ok("brawler hits harder up close", a.hp, 26)
+	a = foe(B, 5, 4)
+	E.use_skill(B, B.units[2], "quickshot", 5, 4)
+	ok("and softer from afar", a.hp, 29)
+	B = folk({knight = ["elbows"]})
+	E.damage(B, B.units[1], 3)
+	ok("all elbows takes one more", B.units[1].hp, 16)
+	B = folk({mage = ["worrier"]})
+	B.units[1].x = 1
+	B.units[1].y = 3
+	E._open(B, B.units[3])
+	ok("worrier guards whoever is beside them", [B.units[1].guard, B.units[4].guard], [3, 0])
+	B = folk({knight = ["loner"]})
+	E._open(B, B.units[1])
+	ok("loner guards themselves when alone", B.units[1].guard, 3)
+	B = folk({knight = ["nothing", "limp"]})
+	B.units[1].hp = 10
+	E._open(B, B.units[1])
+	ok("scars: vigor when hurt, guard each turn", [B.units[1].vigor, B.units[1].guard], [10, 3])
+	B = folk({mage = ["whitehair"]})
+	ok("white hair sees further", E.srange(B.units[3], 4), 5)
+	B = folk({knight = ["magpie"]})
+	B.items = [{x = 3, y = 2, kind = "purse", t = 3}]
+	E.move_crew(B, B.units[1], 3, 2)
+	ok("magpie likes a crate", B.units[1].vigor, 11)
+	B = folk({knight = ["showoff"]})
+	foe(B, 7, 0)
+	a = foe(B, 3, 2, 1)
+	E.use_skill(B, B.units[1], "bash", 3, 2)
+	ok("show-off gets two vigor for the first kill", B.units[1].vigor, 10)
+
+	B = folk({}, [["knight", "ranger", "back"]])
+	E.damage(B, B.units[1], 5)
+	ok("back to back does nothing apart", B.units[1].hp, 15)
+	B.units[2].x = 2
+	B.units[2].y = 3
+	E.damage(B, B.units[1], 5)
+	ok("and takes 2 off side by side", B.units[1].hp, 12)
+	B = folk({}, [["knight", "ranger", "body"]])
+	E.damage(B, B.units[1], 50)
+	ok("over my dead body, once", [B.units[1].hp, B.units[1].down], [5, false])
+	E.damage(B, B.units[1], 50)
+	ok("only once", B.units[1].down, true)
+	B = folk({}, [["knight", "ranger", "cheer"]])
+	foe(B, 7, 0)
+	foe(B, 3, 2, 1)
+	E.use_skill(B, B.units[1], "bash", 3, 2)
+	ok("a friend cheers a kill", B.units[2].vigor, 10)
+	B = folk({}, [["knight", "ranger", "mark"]])
+	a = foe(B, 5, 2)
+	E.damage(B, a, 1, {src = B.units[2]})
+	E.damage(B, a, 1, {src = B.units[1]})
+	ok("finish my sentence", a.hp, 26)
+	E.damage(B, a, 1, {src = B.units[1]})
+	ok("not for finishing your own", a.hp, 23)
+	B = folk({}, [["knight", "ranger", "apart"]])
+	a = foe(B, 5, 2)
+	E.damage(B, a, 3, {src = B.units[1]})
+	ok("a feud is better at a distance", a.hp, 26)
+	B.units[2].x = 2
+	B.units[2].y = 3
+	E.damage(B, a, 3, {src = B.units[1]})
+	ok("and worse side by side", a.hp, 24)
+	B = folk({}, [["knight", "ranger", "tally"]])
+	foe(B, 7, 0)
+	a = foe(B, 5, 2)
+	E.damage(B, foe(B, 3, 2, 1), 5, {src = B.units[2]})
+	E.damage(B, a, 1, {src = B.units[2]})
+	E.damage(B, a, 1, {src = B.units[1]})
+	ok("keeping count rewards the first kill only", a.hp, 26)
+
+	B = folk()
+	foe(B, 7, 0)
+	a = foe(B, 1, 3, 1)
+	a.intent = {p = "melee", dmg = 3, dx = -1, dy = 0, r = 1}
+	E.damage(B, a, 5, {src = B.units[1]})
+	ok("stopping a blow meant for a friend is remembered", B.close, {"0|2": 1})
+	E.use_skill(B, B.units[4], "mend", 2, 2) if B.units[4].skills.has("mend") else Folk.note(B, B.units[4], B.units[1], 1)
+	ok("so is help", B.close, {"0|2": 1, "0|3": 1})
+
+	var o := {seed = 3}
+	var R := Run.start(77, Data.CLASSES.keys().map(func(cls): return plain(Run.recruit(o, cls, "human"))))
+	for i in 4: R.crew[i].name = "abcd"[i]
+	R.bonds = []
+	R.queue = []
+	Folk.shift(R, R.crew[0], R.crew[1], 3)
+	ok("three is not friends yet", R.queue.size(), 0)
+	Folk.shift(R, R.crew[1], R.crew[0], 1)
+	ok("four is, whoever moves it", [R.queue.size(), Run.current(R).feud, Run.current(R).picks.size()], [1, false, 2])
+	Folk.settle(R, "back")
+	ok("friends stay friends", [Folk.shift(R, R.crew[0], R.crew[1], -3), Folk.of(R, R.crew[0])[0].bond.perk], [0, "back"])
+	Folk.shift(R, R.crew[2], R.crew[3], -3)
+	ok("a feud", Run.current(R).feud, true)
+	Folk.settle(R, "tally")
+	Folk.shift(R, R.crew[2], R.crew[3], 3)
+	ok("can be mended", [Run.current(R).type, Folk.between(R, "c", "d").perk], ["peace", ""])
+	R.queue = []
+	Folk.give(R.crew[0], "gossip")
+	ok("gossip counts double", Folk.shift(R, R.crew[0], R.crew[2], 1), 2)
+
+	# every choice of every encounter can be made, and says who it is about
+	for id in Data.EVENTS:
+		for i in Data.EVENTS[id].choices.size():
+			for luck in 2:
+				var r2: Dictionary = R.duplicate(true)
+				r2.seed = 100 + luck * 7
+				r2.gold = 100
+				for c in r2.crew: c.quirks = ["brawler", "worrier", "loyal", "limp"]
+				r2.crew[0].hexes = ["thirdarm"]
+				r2.crew[0].race = Data.EVENTS[id].choices[i].get("who", {}).get("race", "human")
+				var q := Run.encounter(r2, id)
+				r2.queue = [q]
+				if not Run.choices(r2, q).has(i):
+					ok("%s %d can be chosen" % [id, i], false, true)
+					continue
+				Run.choose_event(r2, i)
+				var said: String = q.result + Run.tell(r2, q, Data.EVENTS[id].choices[i].hint, Data.EVENTS[id].choices[i])
+				if said.contains("{") or q.result == "":
+					ok("%s %d reads well" % [id, i], said, "no gaps")
+				while not r2.queue.is_empty() and Run.current(r2) != {} and r2.queue[0].type != "ambush": Run.done(r2)
+	checks += 1
+
+func _legacy() -> void:
+	Legacy.elsewhere("user://test_legacy_rules.save")
+	var o := {seed = 3}
+	var crew := Data.CLASSES.keys().map(func(cls): return plain(Run.recruit(o, cls, "human")))
+	var R := Run.start(77, crew.duplicate(true), ["purse", "oak"], 4)
+	ok("terms and gifts at the start", [R.gold, R.coffin.max, R.crew[0].curse], [35, 14, 4])
+	R.fights = 8
+	R.trophies = 1
+	R.over = "lose"
+	ok("the parish pays", [Legacy.pay(R), Legacy.pay(R), Legacy.data().favours], [22, 22, 22])
+	ok("buys once", [Legacy.buy("toad"), Legacy.buy("toad"), Legacy.data().favours], [true, false, 10])
+	ok("terms open one at a time", Legacy.hardest(), 0)
+	R.erase("paid")
+	R.over = "win"
+	Legacy.pay(R)
+	ok("by winning", Legacy.hardest(), 5)
+	var K: Dictionary = R.crew[0]
+	K.skills = ["bash", "stout"]
+	K.up = {"stout": 1}
+	K.quirks = ["limp", "brawler"]
+	Legacy.retire(R, K, "stout")
+	ok("retires once", Legacy.can_retire(R), false)
+	Legacy._it = {} # read it back from disk
+	var pupil: Dictionary = plain(Run.recruit(o, "knight", "human"))
+	pupil.skills = ["bash", "settle"]
+	var was: int = pupil.max
+	Legacy.teach(pupil, Legacy.teachers("knight")[0])
+	ok("the pupil has it all", [pupil.skills.has("stout"), pupil.up, pupil.quirks, pupil.max - was, Legacy.teachers("knight").size()], [true, {"stout": 1}, ["brawler"], 12, 0])
+	var seen := {}
+	for i in 60:
+		seen[Run.recruit(o, "mage").race] = true
+		for id in Run.roll_relics({seed = i, relics = []}, 3): seen[id] = true
+	ok("locked things stay locked", ["toad", "revenant", "yoke", "anvil", "hound"].filter(func(k): return seen.has(k)), [])
+	for i in 200:
+		o.open = ["toad", "revenant"]
+		seen[Run.recruit(o, "mage").race] = true
+	ok("and then turn up", seen.has("toad") and seen.has("revenant"), true)
+	var B := field({}, ["yoke"])
+	B.units[1].x = 1
+	B.units[1].y = 0
+	B.units[1].vigor = 0
+	ok("the yoke carries for free", [E.can_use(B, B.units[1], "carry"), E.use_skill(B, B.units[1], "carry", 0, 1), B.units[1].vigor], [true, true, 0])
+	B = field()
+	B.units[1].race = "revenant"
+	E.damage(B, B.units[1], 99)
+	ok("a revenant gets back up", B.units[1].hp, 4)
 
 func _goals() -> void:
 	var B := quest("haul")
@@ -514,5 +705,7 @@ func _init() -> void:
 	_goals()
 	_hazards()
 	_evolutions()
+	_folk()
+	_legacy()
 	print("%d checks, %d failed" % [checks, fails])
 	quit(1 if fails else 0)

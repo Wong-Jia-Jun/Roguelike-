@@ -1331,6 +1331,11 @@ func _show_info() -> void:
 		add.call("%s %s, %d / %d HP" % [Data.RACES[o.race].name, Data.CLASSES[o.cls].name, o.hp, o.max], 17)
 		add.call(Data.RACES[o.race].text, 16, UI.DIM)
 		for t in _states(o): add.call(t, 15)
+		for k in o.get("quirks", []):
+			add.call(Folk.line(k), 15, UI.TEAL)
+		for q in B.get("bonds", []):
+			if o.id in [q.a, q.b]:
+				add.call("%s, with %s: %s" % [Folk.BONDS[q.perk].name, unit(q.b if q.a == o.id else q.a).name, Folk.BONDS[q.perk].text], 15, UI.PURPLE if Folk.BONDS[q.perk].get("feud", false) else UI.GOLD)
 		for hx in o.hexes:
 			add.call("%s: %s" % [Data.HEXES[hx].name, Data.HEXES[hx].up], 16, UI.PURPLE)
 	else:

@@ -14,6 +14,8 @@ Both builds need Godot's export templates.
 ## How it plays
 
 - Hire 4 of 8 candidates. Class decides skills, race adds a perk, and each already knows one extra skill. Then pick two of five basics for each.
+- Everyone has a quirk, with an upside and usually a cost. Falling in a fight leaves a scar, which is another.
+- The crew form friendships and feuds from what they do in fights and encounters. Each settles into a bonus for the pair.
 - Pick a path: fights, elite foes, locked chapels (grab and go, or fight for more), encounters, camps, a shop, a boss.
 - Units act one at a time, fastest first (Speed comes from class and race). The order runs along the top.
 - Each level ends with one of two bosses. Bosses walk about, work through a hand of different attacks and change at half HP.
@@ -24,6 +26,8 @@ Both builds need Godot's export templates.
 - Many fights have a goal of their own: reach the door, hold out for 5 rounds, stop the ritual, open the cage. The map shows which. They pay 8 more gold and always loot.
 - Rooms can fight too: urns that burst, floors that fall in, a bell that swings down a marked lane.
 - After fights, crew members pick a class skill, or evolve one they know. Every skill evolves once, one of two ways. Loot works for everyone.
+- Encounters have extra choices, in gold, for crew of the right class, race or history.
+- Every descent earns favours, win or lose. The parish (title screen) spends them on new races, loot and help at the start. One of the crew can retire after a run and teach a later hire a skill. Winning opens harsher terms, 5 in all; Mercy is an easier one.
 - Curse builds up. At 10 a crew member is Hexed: a permanent gift with a cost. The third time, the crypt keeps them.
 
 | Class | Builds | Cashes in |
@@ -42,6 +46,8 @@ Repeat Offender, Unforgiven and Guilt by Association; Bottomless Grudge with Sim
 |---|---|
 | `scripts/skills.gd` | every class skill: text, cost, targeting, effect |
 | `scripts/rooms.gd` | fight goals and room hazards |
+| `scripts/folk.gd` | quirks, scars, friendships and feuds |
+| `scripts/legacy.gd` | what lasts between runs: favours, unlocks, retired crew, difficulty (saved in `user://legacy.save`) |
 | `scripts/hooks.gd` | everything that reacts: passives, hexes, races, loot |
 | `scripts/foes.gd` | foes, elites and bosses: numbers, moves and what they do |
 | `scripts/data.gd` | classes, races, hexes, loot, encounters, the King's remarks |
@@ -62,7 +68,7 @@ Keep dictionary keys that get stored as quoted strings: Godot's `key = value` st
 tools/check.sh                                                        # script errors, in seconds
 godot --headless --path . -s tools/test_rules.gd                      # rule checks
 xvfb-run godot --fixed-fps 60 --path . -s tools/click_test.gd          # (add `-- 0 4` to split) plays with real mouse clicks: run before every release
-tools/balance.sh 2                                                    # a bot plays full runs on 4 cores
+tools/balance.sh 2                                                    # a bot plays full runs on 4 cores (`2 0 5` plays the hardest terms)
 godot --headless --fixed-fps 60 --path . -s tools/ui_run.gd -- 1      # a bot plays one run through the real screens
 xvfb-run godot --fixed-fps 60 --path . -s tools/film.gd -- /tmp/film hook,foe:hog,foe:king:cleave  # saves frames of a move, to check the motion
 ```

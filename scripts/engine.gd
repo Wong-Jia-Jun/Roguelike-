@@ -156,6 +156,10 @@ static func trigger(B: Dictionary, ev: String, c: Dictionary) -> Dictionary:
 		for id in u.hexes:
 			Hooks.run(ev, id, B, c, u)
 		Hooks.run(ev, u.race, B, c, u)
+		for id in u.get("quirks", []):
+			Folk.run(ev, id, B, c, u)
+	for q in B.get("bonds", []):
+		Folk.pair(ev, q, B, c)
 	for id in B.relics:
 		Hooks.run_relic(ev, id, B, c)
 	B.depth -= 1
@@ -241,6 +245,8 @@ static func die(B: Dictionary, t: Dictionary, c := {}) -> void:
 		fx(B, {t = "heal", id = t.id, n = t.hp, hp = t.hp})
 		fx(B, {t = "say", id = t.id, s = "Gets back up"})
 		return
+	if t.side == "foe":
+		Folk.rescued(B, t, c.get("src"))
 	t.dead = true
 	t.hp = 0
 	t.intent = null
@@ -329,6 +335,8 @@ static func bump(B: Dictionary, a: Dictionary, b, src) -> void:
 		if u != null and alive(u):
 			if is_friend(u):
 				damage(B, u, 1, {tag = "bump"})
+				if src != null:
+					Folk.note(B, src, u, -1)
 			else:
 				damage(B, u, c.n, {src = src, tag = "bump"})
 	trigger(B, "bumped", c)
@@ -424,7 +432,7 @@ static func spawn(B: Dictionary, side: String, kind: String, x: int, y: int, ext
 	B.uid += 1
 	var u := {id = B.uid, side = side, kind = kind, x = x, y = y, size = 1, hp = 1, max = 1, guard = 0, armor = 0, sin = 0, chained = false, soaked = 0, stun = 0,
 		numb = 0, dead = false, down = false, fell = false, fly = false, anchored = false, boss = false, elite = false, intent = null,
-		cls = "", ci = -1, race = "", name = "", skills = [], hexes = [], grit = 0, vigor = 0, curse = 0, move = 0, speed = 0, moved = false, used = [], fresh = {}, owner = -1, up = {}}
+		cls = "", ci = -1, race = "", name = "", skills = [], hexes = [], grit = 0, vigor = 0, curse = 0, move = 0, speed = 0, moved = false, used = [], fresh = {}, owner = -1, up = {}, quirks = []}
 	u.merge(extra, true)
 	B.units.append(u)
 	fx(B, {t = "spawn", u = u.duplicate(true)})
@@ -449,7 +457,7 @@ static func set_free(B: Dictionary, box: Dictionary) -> void:
 	box.dead = true
 	fx(B, {t = "die", id = box.id})
 	var c: Dictionary = B.goal.who
-	var g := spawn(B, "crew", c.cls, box.x, box.y, {cls = c.cls, ci = -1, name = c.name, race = c.race, hp = c.hp, max = c.max, skills = c.skills.duplicate(), up = c.up.duplicate(), move = Run.move_of(c), speed = Run.speed_of(c), vigor = VIGOR})
+	var g := spawn(B, "crew", c.cls, box.x, box.y, {cls = c.cls, ci = -1, name = c.name, race = c.race, hp = c.hp, max = c.max, skills = c.skills.duplicate(), up = c.up.duplicate(), quirks = c.get("quirks", []).duplicate(), move = Run.move_of(c), speed = Run.speed_of(c), vigor = VIGOR})
 	fx(B, {t = "say", id = g.id, s = "Free!"})
 	guard(B, g, 3)
 	B.order.insert(B.turn + 1, g.id)
@@ -460,7 +468,7 @@ static func spawn_foe(B: Dictionary, kind: String, x: int, y: int, elite := fals
 	var named: bool = d.get("elite", false)
 	if elite and not named:
 		hp = int(round(hp * 1.8))
-	hp = int(round(hp * [1.0, 1.15, 1.3][B.region])) # crews that evolve their skills need more to chew on
+	hp = int(round(hp * [1.0, 1.15, 1.3][B.region] * Legacy.toughness(B.get("terms", 0), d.get("boss", false)))) # crews that evolve their skills need more to chew on
 	return spawn(B, "foe", kind, x, y, {hp = hp, max = hp, armor = d.get("armor", 0) + (2 if gift_ == "plated" else 0), gift = gift_, fly = d.get("fly", false), size = d.get("size", 1),
 		boss = d.get("boss", false), anchored = d.get("anchored", false), elite = elite or named, name = d.name, speed = d.speed + (3 if gift_ == "swift" else 0)})
 
@@ -567,6 +575,7 @@ static func grab(B: Dictionary, u: Dictionary) -> void:
 			B.haul.append(it.kind)
 			fx(B, {t = "grab", x = it.x, y = it.y})
 			fx(B, {t = "say", id = u.id, s = Data.CRATES[it.kind]})
+			trigger(B, "grab", {u = u})
 			if it.kind == "tonic":
 				for m in crew(B):
 					heal(B, m, 3)
@@ -576,11 +585,13 @@ static func grab(B: Dictionary, u: Dictionary) -> void:
 static func srange(u: Dictionary, r: int) -> int:
 	if r <= 1:
 		return r
-	return r + (1 if has(u, "owleyes") else 0) + (1 if has(u, "elf") else 0)
+	return r + (1 if has(u, "owleyes") else 0) + (1 if has(u, "elf") else 0) + (1 if Folk.has(u, "whitehair") else 0)
 
-static func can_use(_B: Dictionary, u: Dictionary, id: String) -> bool:
-	var s := Skills.of(u, id)
-	return alive(u) and s.has("cost") and not u.used.has(id) and u.vigor >= s.cost
+static func cost(B: Dictionary, u: Dictionary, id: String) -> int:
+	return 0 if id == "carry" and relic(B, "yoke") else Skills.of(u, id).cost
+
+static func can_use(B: Dictionary, u: Dictionary, id: String) -> bool:
+	return alive(u) and Skills.of(u, id).has("cost") and not u.used.has(id) and u.vigor >= cost(B, u, id)
 
 static func targets(B: Dictionary, u: Dictionary, id: String) -> Array:
 	var s := Skills.of(u, id)
@@ -664,11 +675,14 @@ static func use_skill(B: Dictionary, u: Dictionary, id: String, x: int, y: int, 
 	if not is_free:
 		if not can_use(B, u, id):
 			return false
-		u.vigor -= s.cost
+		u.vigor -= cost(B, u, id)
 		u.used.append(id)
 	if B.fx != null:
 		var o = unit_at(B, x, y)
 		fx(B, {t = "skill", id = u.id, skill = id, x = x, y = y, at = o.id if o != null else -1, chained = foes(B).filter(func(f): return f.chained).map(func(f): return f.id)})
+	var helped = unit_at(B, x, y) if s.get("who", "") == "friend" else (fallen_at(B, x, y) if s.aim == "down" else null)
+	if helped != null:
+		Folk.note(B, u, helped, 1)
 	Skills.use(id, B, u, x, y, unit_at(B, x, y))
 	trigger(B, "skill", {u = u, id = id, x = x, y = y, free = is_free})
 	check(B)
@@ -676,7 +690,7 @@ static func use_skill(B: Dictionary, u: Dictionary, id: String, x: int, y: int, 
 
 # ---------- foe attacks. Intents are relative to the foe, so shoving a foe re-aims its attack.
 static func foe_dmg(B: Dictionary, e: Dictionary, it: Dictionary) -> int:
-	var c := trigger(B, "foe_dmg", {e = e, n = it.dmg + (1 if e.elite else 0) + (1 if B.region == 2 and not e.boss and it.dmg > 0 else 0) - e.numb + maxi(0, B.round - 5)})
+	var c := trigger(B, "foe_dmg", {e = e, n = it.dmg + (1 if e.elite else 0) + (1 if B.region == 2 and not e.boss and it.dmg > 0 else 0) - e.numb + maxi(0, B.round - 5) + (1 if B.get("terms", 0) >= 5 and it.dmg > 0 else 0)})
 	return maxi(0, c.n)
 
 static func aim(B: Dictionary, e: Dictionary, it, x: int, y: int) -> Dictionary:
@@ -752,7 +766,7 @@ static func plan(B: Dictionary, e: Dictionary, for_round: int) -> void:
 					continue
 				match u.side:
 					"coffin": s += 16 if want_coffin else 10
-					"crew": s += (10 if want_coffin else 16) + (8 if has(u, "owleyes") else 0)
+					"crew": s += (10 if want_coffin else 16) + (8 if has(u, "owleyes") or Folk.has(u, "showoff") else 0)
 					"foe": s -= 9
 					_: s += 12.0 if u.kind == "cage" else (0.0 if u.kind == "urn" else 2.0)
 			if s <= 0:
@@ -932,7 +946,7 @@ static func _open(B: Dictionary, u: Dictionary) -> void:
 
 ## Vigor refills when a turn ends, so whatever friends hand over while someone waits is still there on their turn.
 static func _close(B: Dictionary, u: Dictionary) -> void:
-	if alive(u) and in_water(B, u) and not has(u, "barefoot") and not relic(B, "waxboots"):
+	if alive(u) and in_water(B, u) and not has(u, "barefoot") and not has(u, "toad") and not relic(B, "waxboots"):
 		curse(B, u, 1)
 	u.vigor = VIGOR
 	u.moved = false
@@ -1056,7 +1070,7 @@ static func create(o: Dictionary) -> Dictionary:
 	tiles.resize(W * H)
 	tiles.fill("floor")
 	var B := {seed = o.seed, tiles = tiles, units = [], items = [], round = 1, relics = o.relics.duplicate(), region = o.region, boss = o.boss, uid = 0, haul = [], stats = {},
-		waves = o.waves.duplicate(true), spawns = [], flood = mini(3, o.flood / 3), over = "", fx = null, depth = 0, best = 0, kills = 0, count = 0, trophies = o.get("trophies", 0), once = {}, order = [], turn = -1, goal = {kind = o.get("goal", "")}, hazard = {}}
+		waves = o.waves.duplicate(true), spawns = [], flood = mini(3, o.flood / 3), over = "", fx = null, depth = 0, best = 0, kills = 0, count = 0, trophies = o.get("trophies", 0), once = {}, order = [], turn = -1, goal = {kind = o.get("goal", "")}, hazard = {}, terms = o.get("terms", 0)}
 	for x in B.flood:
 		for y in H:
 			B.tiles[y * W + x] = "water"
@@ -1069,7 +1083,8 @@ static func create(o: Dictionary) -> Dictionary:
 		if c.gone:
 			continue
 		var p: Array = seats.pop_back()
-		spawn(B, "crew", c.cls, p[0], p[1], {cls = c.cls, ci = ci, name = c.name, race = c.race, hp = c.hp, max = c.max, curse = c.curse, skills = c.skills.duplicate(), hexes = c.hexes.duplicate(), up = c.get("up", {}).duplicate(), move = Run.move_of(c), speed = Run.speed_of(c), vigor = VIGOR})
+		spawn(B, "crew", c.cls, p[0], p[1], {cls = c.cls, ci = ci, name = c.name, race = c.race, hp = c.hp, max = c.max, curse = c.curse, skills = c.skills.duplicate(), hexes = c.hexes.duplicate(), up = c.get("up", {}).duplicate(), quirks = c.get("quirks", []).duplicate(), move = Run.move_of(c), speed = Run.speed_of(c), vigor = VIGOR})
+	Folk.enter(B, o.get("bonds", []))
 	for f in o.foes:
 		if Foes.DATA[f.kind].get("boss", false):
 			var b := spawn_foe(B, f.kind, W - 2, 2)

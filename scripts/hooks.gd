@@ -215,6 +215,13 @@ static func run(ev: String, id: String, B: Dictionary, c: Dictionary, me: Dictio
 		"orc":
 			if ev == "mod" and _mine(c, me) and me.hp * 2 <= me.max:
 				c.n += 2
+		"toad":
+			if ev == "turn" and c.u.id == me.id and E.in_water(B, me):
+				E.guard(B, me, 3)
+		"revenant":
+			if ev == "fallen" and c.t.id == me.id and c.saved == 0 and not B.once.has("grave%d" % me.id):
+				B.once["grave%d" % me.id] = true
+				c.saved = 4
 		"ratfolk":
 			if ev == "turn" and c.u.id == me.id and B.round == 1:
 				me.vigor += 1
@@ -300,6 +307,29 @@ static func run_relic(ev: String, id: String, B: Dictionary, c: Dictionary) -> v
 			if ev == "kill":
 				for f in E.foes(B):
 					E.sin_(B, f, 1)
+		"hound":
+			if ev == "start" and not E.foes(B).is_empty():
+				E.stun(B, E.pick(B, E.foes(B)))
+		"horn":
+			if ev == "mod" and c.src != null and c.src.side == "crew" and c.t.side == "foe" and c.tag != "sin" and E.crew(B).any(func(u): return u.id != c.src.id and E.dist(u, c.src) <= 1):
+				c.n += 1
+		"whetstone":
+			if ev == "mod" and c.src != null and c.src.side == "crew" and c.t.side == "foe" and c.tag != "sin" and not B.once.has("whet%d" % c.src.id):
+				B.once["whet%d" % c.src.id] = true
+				c.n += 3
+		"lantern":
+			if ev == "round":
+				for f in E.foes(B):
+					if E.is_wet(B, f):
+						E.sin_(B, f, 2)
+		"knot":
+			if ev == "kill" and c.t.chained:
+				for f in E.foes(B):
+					if f.chained and f.id != c.t.id:
+						E.damage(B, f, 3, {src = c.src, tag = "chain", echo = true})
+		"anvil":
+			if ev == "skill" and Skills.path(c.u, c.id) > 0:
+				E.guard(B, c.u, 2)
 		"teeth":
 			if ev == "mod" and c.src != null and c.src.side == "crew" and c.t.side == "foe" and c.tag != "sin":
 				c.n += B.trophies
